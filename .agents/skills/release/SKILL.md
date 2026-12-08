@@ -43,6 +43,11 @@ You prepare. A human reviews, signs off, tags, pushes and publishes. Never run `
 4. **Check.** `uv run prek run --all-files` and `uv run pytest` pass. Integration: the CI
    matrix (minimum HA, latest, beta) is green on the release branch; the pinned aioloxone
    version exists on PyPI (a human confirms); `manifest.json` `version` equals the planned tag.
+   Then run the release gates locally, before the tag, exactly as `release.yaml` runs them after
+   it: `uv build && uv run python scripts/check_package_contents.py dist` (it prints what each
+   artefact carries and fails on repository-process files — finding L-16 was a 523-file sdist),
+   and for tag `v<x>` the pair `dist/aioloxone-<x>.tar.gz` and `dist/aioloxone-<x>-py3-none-any.whl`
+   must exist. A gate that only runs after the tag reports too late to be a gate.
 5. **Hand over** a message to the human containing: the branch name, the commands they run
    (`git tag -s v<version>`, `git push origin v<version>`, and creating a **full GitHub
    release**, not just a tag, with the CHANGELOG section as notes; mark `-beta.N` as a

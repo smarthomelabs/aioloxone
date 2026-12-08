@@ -65,16 +65,15 @@ from __future__ import annotations
 
 import argparse
 import ast
-import difflib
 import json
-import keyword
 import os
 import re
 import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from hashlib import blake2b
+from keyword import kwlist
 from pathlib import Path
 from tokenize import (
     COMMENT,
@@ -95,6 +94,8 @@ from tokenize import (
     TokenInfo,
     generate_tokens,
 )
+from tomllib import TOMLDecodeError
+from tomllib import loads as toml_loads
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -234,7 +235,7 @@ def _token_text(info: TokenInfo, *, pass_name: str) -> str:
         if info.type == NUMBER:
             return SHAPE_NUMBER
         if info.type == NAME:
-            return info.string if info.string in keyword.kwlist else SHAPE_NAME
+            return info.string if info.string in kwlist else SHAPE_NAME
     return info.string
 
 
@@ -758,7 +759,7 @@ def changed_lines(baseline: str, source: str) -> frozenset[int]:
     old = baseline.splitlines()
     new = source.splitlines()
     changed: set[int] = set()
-    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+    for tag, _i1, _i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if tag in {"replace", "insert"}:
             changed.update(range(j1 + 1, j2 + 1))
     return frozenset(changed)
@@ -858,11 +859,11 @@ def load_allowlist(path: Path) -> tuple[AllowEntry, ...]:
     Raises :class:`ScanError` for a malformed, too-vague or drifting entry.
     """
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = toml_loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         message = f"cannot read allow-list {path}: {exc}"
         raise ScanError(message) from exc
-    except tomllib.TOMLDecodeError as exc:
+    except TOMLDecodeError as exc:
         message = f"allow-list {path} is not valid TOML: {exc}"
         raise ScanError(message) from exc
     entries = data.get("allow", [])

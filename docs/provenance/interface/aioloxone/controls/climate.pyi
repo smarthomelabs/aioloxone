@@ -176,7 +176,7 @@ def named_mode_id(modes: Iterable[NamedMode], name: str) -> int | str | None: ..
 class VentilationPreset:
     index: int
     name: str
-    interval_seconds: int
+    interval_seconds: int | None
     speed_percent: int | None
     speed_changeable: bool
     mode_ids: tuple[int, ...]

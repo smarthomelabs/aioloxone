@@ -32,6 +32,7 @@ the DCO check stay the binding gates.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import glob
 import hashlib
@@ -128,15 +129,19 @@ def _payload() -> dict[str, object]:
     return data if isinstance(data, dict) else {}
 
 
+def _maybe_json(text: str) -> object:
+    """Parse JSON text; return ``None`` when the host sent something else."""
+    with contextlib.suppress(ValueError):
+        return json.loads(text)
+    return None
+
+
 def _args(payload: dict[str, object]) -> dict[str, object]:
     """Read the tool's arguments from whichever envelope the host used (Claude, Copilot, OpenCode)."""
     for key in ("tool_input", "toolArgs", "args"):
         raw = payload.get(key)
         if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except ValueError:
-                raw = None
+            raw = _maybe_json(raw)
         if isinstance(raw, dict):
             return {str(key): value for key, value in raw.items()}
     return {}

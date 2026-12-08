@@ -95,6 +95,14 @@ packages = ["src/aioloxone"]
 # `tests/meta/` compares the generated agent files, and
 # `tests/test_check_coverage.py` loads `scripts/check_coverage.py`. Everything
 # that exercises the library itself ships.
+#
+# Finding L-M10 (WP-P.11a): `tests/corpus/house-2026-11-11/` is a real-house
+# recording made with anonymiser version 1. Its value table carries
+# `globalStates.sunrise`/`sunset` beside the recording date, which places the
+# house to a few tens of kilometres. Rule 9 keeps it in the repository as
+# evidence, but it does not ship: a downstream packager has no use for it and
+# PyPI is public. A recorded entry is excluded by its own path, so the next one
+# gets its own line here (and in `scripts/check_package_contents.py`).
 include = [
     "/src",
     "/tests",
@@ -108,7 +116,12 @@ include = [
     "/NOTICE",
     "/CHANGELOG.md",
 ]
-exclude = ["/tests/provenance", "/tests/meta", "/tests/test_check_coverage.py"]
+exclude = [
+    "/tests/provenance",
+    "/tests/meta",
+    "/tests/test_check_coverage.py",
+    "/tests/corpus/house-2026-11-11",
+]
 
 [tool.ruff]
 # py313, not py314, on purpose: with a py314 target ruff-format rewrites
@@ -180,6 +193,7 @@ exclude = ["^legacy/"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 # ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
 # conftest instead of the pytest11 entry point, because an entry-point plugin
 # is imported before pytest-cov starts measuring (see conftest.py).

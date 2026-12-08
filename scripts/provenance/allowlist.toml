@@ -1,8 +1,14 @@
 # Allow-list for scripts/provenance/similarity.py — the provenance gate (WP-R §4).
 #
-# A hit on one of these shapes is not evidence of derivation: the shape is
-# Python boilerplate that any file of this kind contains. Every entry states the
-# shape it excuses and why, in a sentence a reviewer can disagree with.
+# The rule: the only structural matches that may stay masked are
+#   (1) protocol facts — the owner's eight-entry facts list (part 1, verbatim):
+#       the documented words, numbers and orders the spec itself fixes;
+#   (2) import/re-export boilerplate — the contiguous import/`__all__` header
+#       of the file named in the reason (part 2);
+#   (3) universal language idioms — exactly the two the owner allowed on
+#       2026-12-06 (part 3), each reason naming every file it fires in.
+# Anything else that matches a reference is rewritten, never excused here; a
+# match that stays under the share threshold may also simply stay visible.
 #
 # Forms (exactly one per entry):
 #
@@ -13,47 +19,9 @@
 # `shape` documents the entry; for `fingerprint` entries similarity.py checks that
 # `shape` really hashes to `fingerprint`, so an entry cannot drift. A masking
 # entry must cover at least 8 tokens. Nothing here is a path, a glob or a
-# wildcard: a masked sequence has to occur verbatim, token for token.
-#
-# Every entry below was added because a *specific* file hit on it; the file is
-# named in the reason. Run `similarity.py --show-shapes` to see a hit's token
-# window before allowing it. Entries are not added for files that hit on their
-# own logic — those are rebuilt by WP-R R.3, not excused.
-
-[[allow]]
-id = "long-name-list"
-pass = "shape"
-tokens = "N , N , N , N , N , N , N , N , N , N , N , N ,"
-shape = "N , N , N , N , N , N , N , N , N , N , N , N ,"
-reason = "A long comma-separated name list: parenthesised imports, __all__ and tuple literals. It carries no logic, only the order of names. Added for src/aioloxone/__init__.py and src/aioloxone/structure/__init__.py, which hit on their re-export lists."
-
-[[allow]]
-id = "relative-import-header"
-pass = "shape"
-tokens = "from . N import ( N , N , N , N , N ,"
-shape = "from . N import ( N , N , N , N , N ,"
-reason = "The opening of a parenthesised relative import. Package layout is the A.2 contract, not expression. Added for src/aioloxone/protocol/framing.py and src/aioloxone/structure/__init__.py."
-
-[[allow]]
-id = "class-header-run"
-pass = "shape"
-tokens = "class N ( N ) : class N ( N ) : class N ( N ) :"
-shape = "class N ( N ) : class N ( N ) : class N ( N ) :"
-reason = "A run of class headers with one base class: the exception ladder and the dataclass rows of the A.2 contract. Names are normalised away, so the shape says 'several classes, each with a base'. Added for src/aioloxone/errors.py."
-
-[[allow]]
-id = "numeric-constant-run"
-pass = "shape"
-tokens = "N = # N = # N = # N = # N = #"
-shape = "N = # N = # N = # N = # N = #"
-reason = "Class-level numeric constants (IntEnum/IntFlag members and header sizes). The numbers are Loxone protocol facts with a [D] citation in the module; the shape is 'NAME = number' repeated. Added for src/aioloxone/protocol/framing.py."
-
-[[allow]]
-id = "annotated-empty-tuple-run"
-pass = "shape"
-tokens = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
-shape = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
-reason = "A run of annotated, empty-container constants (Final[...] = () style). Added for src/aioloxone/structure/diff.py."
+# wildcard: a masked sequence has to occur verbatim, token for token, and it is
+# masked wherever it occurs. Run `similarity.py --show-shapes` to see a hit's
+# token window before allowing it.
 
 [[allow]]
 id = "auth-command-word-set"
@@ -63,657 +31,11 @@ shape = '"keyexchange" , "getkey" , "getkey2" , "getvisusalt" , "getjwt" , "gett
 reason = "The eleven auth command words docs/spec/protocol.md §6.9 lists, in the spec's own order: a protocol fact, not expression. Added for src/aioloxone/protocol/const.py (LL_AUTH_COMMAND_WORDS, the one constant §6.9/§10.5 require) and tests/protocol/test_ll.py, which restates the documented set to pin the constant against the spec."
 
 [[allow]]
-id = "frozenset-of-strings"
-pass = "shape"
-tokens = "N ( { S , S , S , S , S , S , S , S ,"
-shape = "N ( { S , S , S , S , S , S , S , S ,"
-reason = "The opening of a frozenset({...}) of eight or more string literals: a word list or a module-name list held as an immutable set. Data only, no logic; deliberately anchored on the `N ( {` opener so plain __all__ lists and other string sequences are not excused by it. Added for src/aioloxone/protocol/const.py (the docs/spec/protocol.md §6.9 auth word set) and tests/protocol/test_no_io_imports.py (the forbidden-module list)."
-
-[[allow]]
-id = "parenthesised-import-list"
-pass = "shape"
-tokens = "import ( N , N , N , N , N ,"
-shape = "import ( N , N , N , N , N ,"
-reason = "The opening of any parenthesised import list (`from a.b import (` and `from a.b.c import (` alike; ruff TID252 bans the relative form, so the A.2 package layout is spelt absolutely). It names modules and names, no logic: the absolute twin of relative-import-header. Added for src/aioloxone/protocol/framing.py, messages.py and tests/protocol/test_framing.py, test_ll.py, test_timebase.py."
-
-[[allow]]
-id = "single-name-import-pair"
-pass = "shape"
-tokens = "from N . N . N import N from N . N . N import N"
-shape = "from N . N . N import N from N . N . N import N"
-reason = "Two consecutive one-name absolute imports from sibling subpackage modules (`from aioloxone.protocol.x import Y`). Package layout, not expression. Added for src/aioloxone/protocol/tables.py, whose import block hit on the shape alone."
-
-[[allow]]
-id = "string-keyed-attribute-dict"
-pass = "shape"
-tokens = "S : N . N , S : N . N , S : N . N , S : N . N ,"
-shape = "S : N . N , S : N . N , S : N . N , S : N . N ,"
-reason = "A dict literal whose values are plain attribute reads, one key per field: the shape of rendering a dataclass under the vector key names docs/spec/vectors pins. No logic, only a field-to-key table. Added for src/aioloxone/protocol/messages.py (the expected_events projection) and tests/protocol/test_framing.py."
-
-[[allow]]
-id = "messages-pinned-tables-import"
-pass = "exact"
-tokens = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
-shape = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
-reason = "The import docs/provenance/interface/aioloxone/protocol/messages.pyi pins verbatim (the four table-entry names, sorted), spelt in its parenthesised TYPE_CHECKING form so the interface mask does not see it. Added for src/aioloxone/protocol/messages.py."
-
-[[allow]]
-id = "text-state-event-field-map"
-pass = "exact"
-tokens = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
-shape = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
-reason = "One TextStateEvent per text-table entry, field for field: docs/spec/protocol.md §3's field-name map fixes every name on both sides (TextEntry.icon_uuid/.text -> TextStateEvent.icon_uuid/.text) and the contract fixes the keyword form. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
-
-[[allow]]
-id = "daytimer-event-field-map"
-pass = "exact"
-tokens = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
-shape = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
-reason = "One DaytimerEvent per daytimer record, field for field: docs/spec/protocol.md §3's field-name map fixes DaytimerTableEntry.timers -> DaytimerEvent.entries and the contract fixes the other names. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
-
-[[allow]]
-id = "weather-event-field-map"
-pass = "exact"
-tokens = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
-shape = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
-reason = "One WeatherEvent per weather record, field for field: docs/spec/protocol.md §3's field-name map fixes WeatherTableEntry.forecasts -> WeatherEvent.entries and .last_update -> .last_update. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
-
-[[allow]]
-id = "framing-public-names-import"
-pass = "exact"
-tokens = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
-shape = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
-reason = "Public names of docs/provenance/interface/aioloxone/protocol/framing.pyi in the order ruff's isort gives them: a test importing the module under test. Added for tests/protocol/test_framing.py."
-
-[[allow]]
-id = "test-file-repo-root"
-pass = "exact"
-tokens = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
-shape = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
-reason = "The stock pathlib idiom for the repository root from a file two directories down (tests/<pkg>/test_x.py). Added for tests/protocol/test_no_io_imports.py, which locates src/aioloxone/protocol with it."
-
-[[allow]]
-id = "ast-walk-import-filter"
-pass = "exact"
-tokens = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
-shape = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
-reason = "The stdlib ast module's own iteration idiom (walk every node, pick the Import ones), as the ast documentation spells it. Exact pass only, so no other walk is excused by shape. Added for tests/protocol/test_no_io_imports.py."
-
-[[allow]]
-id = "parametrize-string-pair-rows"
-pass = "shape"
-tokens = "( S , S ) , ( S , S ) ,"
-shape = "( S , S ) , ( S , S ) ,"
-reason = "Rows of a pytest.mark.parametrize table of (input, expected) string pairs: test data, no logic. Added for tests/protocol/test_ll.py (the command-word extraction table)."
-
-[[allow]]
-id = "pytest-raises-opening"
-pass = "shape"
-tokens = "def N ( ) -> None : with N . N ( N , N = S ) :"
-shape = "def N ( ) -> None : with N . N ( N , N = S ) :"
-reason = "A test function that opens with `with pytest.raises(Error, match=...):` — the pytest idiom for 'this call refuses', no logic. Added for tests/protocol/test_timebase.py and tests/protocol/test_ll.py."
-
-[[allow]]
-id = "parse-then-isinstance-test"
-pass = "shape"
-tokens = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
-shape = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
-reason = "A test that feeds one literal to the function under test and asserts the result's type first (`reply = parse_ll('...'); assert isinstance(reply, X)`): pytest arrangement, no logic. Added for tests/protocol/test_ll.py."
-
-[[allow]]
-id = "keyword-name-argument-run"
-pass = "shape"
-tokens = "N = N , N = N , N = N , N = N , N = N , N = N ,"
-shape = "N = N , N = N , N = N , N = N , N = N , N = N ,"
-reason = "Six or more `field=name` keyword arguments in a row: constructing a wide contract dataclass from already-bound locals. Only bare names qualify (no call, attribute or arithmetic in a value), so no computation is excused. Added for src/aioloxone/protocol/tables.py (_weather_entry builds the eleven-field contract WeatherEntry in docs/spec/protocol.md §5.4's order)."
-
-# --- R.3 lane `auth` (patch 30): windows the R.3 auth review judged FORCED (spec,
-# vectors, interface snapshot or library calling convention), branch wp/R.3-auth
-# at 297b35b. The lane's DERIVED window (commands.py text_input_value body) is
-# deliberately not excused here: the lane rewrites it. ---
-
-[[allow]]
-id = "cryptography-cipher-and-der-imports"
-pass = "exact"
-tokens = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
-shape = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
-reason = "The two `cryptography` imports AES-256-CBC (docs/spec/auth.md §7.1) and the DER SPKI public-key load (§2.3) need, in the module paths the library publishes and the order ruff's isort writes. Names only, no logic. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
-
-[[allow]]
-id = "aes-cbc-session-cipher"
-pass = "exact"
-tokens = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
-shape = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
-reason = "The `cryptography` library's one spelling of an AES-CBC cipher, built from the `key` and `iv` fields crypto.pyi pins on SessionKey (docs/spec/auth.md §7.1). The call expression only: what is done with the encryptor/decryptor (padding, final-block handling) stays scanned. Exact pass only. Added for src/aioloxone/protocol/crypto.py (SessionKey.aes_encrypt and aes_decrypt, R.3 lane auth)."
-
-[[allow]]
-id = "keyexchange-hex-key-iv-payload"
-pass = "exact"
-tokens = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
-shape = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
-reason = "The key-exchange plaintext docs/spec/auth.md §2.1 fixes as `{hex(key)}:{hex(iv)}`, written over the `session` parameter crypto.pyi pins on rsa_encrypt_session_key and the SessionKey fields it pins. The f-string only, not the statement around it. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
-
-[[allow]]
-id = "token-to-tokendata-field-map"
-pass = "exact"
-tokens = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
-shape = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
-reason = "The first three fields of Token.to_data(): each TokenData field (contract.pyi order) from the Token field of the same name, `valid_until` through the timebase helper docs/spec/auth.md §9.2 and protocol.md §9 name for the 2009 base, and the StrEnum's `.value` because TokenData.hash_alg is `str`. A field table, no logic (the twin of text-state-event-field-map). Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
-
-[[allow]]
-id = "auth-machine-identity-fields"
-pass = "exact"
-tokens = "self . _client_uuid = client_uuid self . _client_info = client_info"
-shape = "self . _client_uuid = client_uuid self . _client_info = client_info"
-reason = "AuthMachine.__init__ storing two of the keyword parameters auth.pyi pins (`client_uuid`, `client_info`, §4.3) under their own names with the private-attribute underscore: Python's constructor idiom, no logic. Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
-
-[[allow]]
-id = "test-auth-public-names-import"
-pass = "exact"
-tokens = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
-shape = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
-reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth); round 4 added `Authenticated`, the field-less AuthEvent of the snapshot (owner ruling 2026-11-08)."
-
-[[allow]]
-id = "spki-der-public-bytes"
-pass = "exact"
-tokens = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
-shape = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
-reason = "The `cryptography` call that serialises a public key as DER SubjectPublicKeyInfo, the form docs/spec/auth.md §2.3 and the crypto.json public-key cases digest: the library's calling convention, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
-
-[[allow]]
-id = "aes-256-test-session-key"
-pass = "exact"
-tokens = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
-shape = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
-reason = "A fixed, non-secret SessionKey for a test: the 32-byte key and 16-byte IV sizes docs/spec/auth.md §2.1 fixes, in the `key`/`iv` fields crypto.pyi pins, filled with the counting pattern `bytes(range(n))`. Test data, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
-
-[[allow]]
-id = "three-segment-command-builder"
-pass = "shape"
-fingerprint = 3300487303915940571
-shape = "( N : N , N : N , N : N ) -> N : return S S { N } S { N } S { N }"
-reason = "One shape window of a three-argument command builder that returns its path as one f-string: commands.ios(hmac_hash, uuid, action) -> f\"jdev/sps/ios/{hmac_hash}/{uuid}/{action}\", signature pinned by commands.pyi, string fixed by docs/spec/auth.md §6.1. One fingerprint, shape pass only; the two sibling builder windows of the same file stay counted. Added for src/aioloxone/protocol/commands.py (R.3 lane auth, reference scan)."
-
-# --- R.3 lane `contract` (patch 29): spans the contract fixes, judged FORCED or
-# boilerplate by the R.3 contract review (§2; round 3 at 5f74021). ---
-
-[[allow]]
-id = "tokendata-masked-repr"
-snippet = '''
-return (
-    f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
-    f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
-    f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
-)
-'''
-reason = "TokenData.__repr__ as docs/contract.md §TokenData forces it: the token value shown as '***', every other field as name=value!r in the order contract.pyi pins — the dataclass repr convention with one field masked. Verbatim (exact pass) and as this exact six-field f-string layout (shape pass) only. Added for src/aioloxone/contract.py (R.3 lane contract)."
-
-[[allow]]
-id = "tokendata-store-keys"
-pass = "exact"
-tokens = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
-shape = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
-reason = "The four shipped token-store keys of TokenData.to_mapping(), each the field of the same name: docs/contract.md §TokenData requires a store written before CG-G10-9/10 to load unchanged, so the keys are the field names in contract.pyi order. Exact pass only. Added for src/aioloxone/contract.py (R.3 lane contract)."
-
-[[allow]]
-id = "ast-parse-file-utf8"
-pass = "exact"
-tokens = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
-shape = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
-reason = "Parse one source file for an AST check: the stdlib idiom, with the explicit encoding ruff's unspecified-encoding rule requires. Exact pass only. Added for tests/test_redaction.py (R.3 lane contract: the no-second-personal-field-set check), which hit tests/protocol/test_no_io_imports.py."
-
-[[allow]]
-id = "parametrize-triple-table-close"
-pass = "shape"
-tokens = "] , ) def N ( N : N , N : N , N : N ) -> None :"
-shape = "] , ) def N ( N : N , N : N , N : N ) -> None :"
-reason = "The close of a parametrize table followed by the three-parameter test function it feeds: pytest arrangement, no logic. Added for tests/test_redaction.py (R.3 lane contract: the owner_hint table), which hit tests/structure/test_units.py."
-
-[[allow]]
-id = "local-record-dataclass-header"
-pass = "shape"
-fingerprint = 1665462505904297035
-shape = "N ( N = True , N = True , N = True ) class N : N : N N : N [ N , N ] N :"
-reason = "A test-local record declared with the project's mandated record decorator (@dataclass(frozen=True, slots=True, kw_only=True), docs/contract.md: every contract record is frozen/slots/kw-only) and its first annotated fields. One fingerprint, nothing wider. Added for tests/test_redaction.py (R.3 lane contract: the Leaky record of the raw-block test), which hit controls/system.py."
-
-[[allow]]
-id = "corpus-weather-forecast-row"
-snippet = """WeatherEntry(timestamp_raw=555560000, weather_type=3, wind_direction=180, solar_radiation=250, relative_humidity=64, temperature=7.5, perceived_temperature=5.25, dew_point=1.0, precipitation=0.5, wind_speed=12.5, barometric_pressure=1013.25,)"""
-reason = "The one forecast of tests/corpus/tables-weather/expected.jsonl, rebuilt field for field as the contract WeatherEntry (docs/spec/protocol.md §5.4 field order; the values are the corpus line's own). A test that must reproduce a shipped corpus line has no other data to choose. Snippet, so both passes mask exactly this eleven-field numeric call and nothing shorter. Added for tests/protocol/test_messages.py (_weather_row, the round-3 corpus regression)."
-
-[[allow]]
-id = "jsonschema-validator-factory"
-snippet = """schema = json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
-Draft202012Validator.check_schema(schema)
-return Draft202012Validator(schema, format_checker=FormatChecker())"""
-reason = "The jsonschema library's documented way to build a format-checking Draft 2020-12 validator for a schema file: load it, check_schema it, construct with a FormatChecker. schema/contract-v1.json declares Draft 2020-12, so the class is fixed. Added for tests/protocol/test_messages.py (_contract_validator)."
-
-# --- R.3 lane `structure` (patch 33): windows the R.3 structure review judged FORCED
-# (docs/spec/structure.md, the structure-* vectors, docs/provenance/interface/aioloxone/
-# structure/*.pyi, Loxone's structure-file keys) or boilerplate. Each entry is
-# necessary: dropping any one re-flags a lane file. The DERIVED spans (parse.py
-# _whole_number, units.py _as_float) are not excused here; they go back to the lane. ---
-
-[[allow]]
-id = "structure-version-text-cases"
-pass = "exact"
-tokens = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
-shape = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
-reason = "The first three cases of docs/spec/structure.md SR-2.1 in the spec's own order: None is the empty string, a string is stripped, a list or tuple is joined. structure/firmware.pyi pins the parameter name. Exact pass only. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the reference helpers.py and the pin firmware.py."
-
-[[allow]]
-id = "structure-diff-visible-fields"
-snippet = '''
-return (
-    control.type,
-    control.name,
-    control.room.uuid if control.room is not None else "",
-    control.category.uuid if control.category is not None else "",
-    dict(control.states),
-    dict(control.details),
-)
-'''
-reason = "SR-8.2 transcribed: the six things whose difference makes a control changed, in the spec's order (type, name, resolved-room uuid with empty when absent, resolved-category uuid, the state-name map, the details payload). Verbatim and as this exact six-member shape. Added for src/aioloxone/structure/diff.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin diff.py."
-
-[[allow]]
-id = "structure-diff-result"
-snippet = '''
-return StructureDiff(
-    added=tuple(added),
-    removed=tuple(removed),
-    changed=tuple(changed),
-    last_modified_changed=old.last_modified != new.last_modified,
-)
-'''
-reason = "The StructureDiff result: the four members SR-8.3 names and structure/diff.pyi pins, each sorted key list as the pinned tuple type and the marker comparison of SR-8.4. Verbatim and as this exact four-keyword shape. Added for src/aioloxone/structure/diff.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "structure-json-text-or-redact"
-pass = "exact"
-tokens = "if isinstance ( payload , str ) : try : payload = json . loads ( payload ) except ValueError :"
-shape = "if isinstance ( payload , str ) : try : payload = json . loads ( payload ) except ValueError :"
-reason = "SR-7.2: a credential value delivered as text is parsed as JSON, and text that does not parse is replaced whole. The stdlib json.loads/ValueError idiom on the named payload. Exact pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/intercom.py."
-
-[[allow]]
-id = "structure-json-walk-recursion-shape"
-pass = "shape"
-tokens = ") for N in N . N ( ) : N ( N , N ) elif N ( N , N | N ) : for N in N : N ( N , N )"
-shape = ") for N in N . N ( ) : N ( N , N ) elif N ( N , N | N ) : for N in N : N ( N , N )"
-reason = "The list/tuple arm of a recursive walk over a parsed JSON tree (mapping values, then list items, each recursed with the accumulator): SR-4.2 requires collecting uuids at any depth. Shape pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin index.py."
-
-[[allow]]
-id = "structure-sun-times"
-pass = "exact"
-tokens = 'return SunTimes ( sunrise = self . states . get ( "sunrise" ) , sunset = self . states . get ( "sunset" ) )'
-shape = 'return SunTimes ( sunrise = self . states . get ( "sunrise" ) , sunset = self . states . get ( "sunset" ) )'
-reason = "GlobalStates.sun_times() as SR-3.3 and structure/model.pyi force it: the SunTimes fields sunrise/sunset read from the global-state names of the same spelling. Exact pass only. Added for src/aioloxone/structure/model.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin model.py."
-
-[[allow]]
-id = "structure-int-keyed-member-table"
-pass = "shape"
-tokens = "] = { # : N . N , # : N . N , # : N . N , # : N . N , # : N . N , }"
-shape = "] = { # : N . N , # : N . N , # : N . N , # : N . N , # : N . N , }"
-reason = "The documented miniserverType code table of SR-3.2 (codes 0-4 to the five MiniserverType members) as an annotated dict literal: data only, the codes are Loxone facts. Shape pass only. Added for src/aioloxone/structure/model.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/climate.py."
-
-[[allow]]
-id = "structure-parse-imports"
-pass = "exact"
-tokens = "from types import MappingProxyType from typing import Any , Final from aioloxone . errors import LoxoneUnsupportedError from . index import build_index from . locks import Restrictions from . model import ( Category , Control , CurrentUser , GlobalStates , MessageCenterEntry , MiniserverType , MsInfo , Room , StatisticInfo , StatisticOutput , Structure , WeatherServerInfo , )"
-shape = "from types import MappingProxyType from typing import Any , Final from aioloxone . errors import LoxoneUnsupportedError from . index import build_index from . locks import Restrictions from . model import ( Category , Control , CurrentUser , GlobalStates , MessageCenterEntry , MiniserverType , MsInfo , Room , StatisticInfo , StatisticOutput , Structure , WeatherServerInfo , )"
-reason = "The import block of structure/parse.py: the model names parse.pyi's return type needs, in isort order. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-parse-load-signature"
-pass = "exact"
-tokens = "( data : bytes | str | Mapping [ str , Any ] ) -> Mapping [ str , Any ] : if isinstance ( data , Mapping ) : return data"
-shape = "( data : bytes | str | Mapping [ str , Any ] ) -> Mapping [ str , Any ] : if isinstance ( data , Mapping ) : return data"
-reason = "The document loader's parameter is parse.pyi's own `bytes | str | Mapping[str, Any]` and SR-1 says an already-loaded mapping is used as given. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-optional-text-reader"
-pass = "exact"
-tokens = "( value : object ) -> str | None : return value if isinstance ( value , str ) else None"
-shape = "( value : object ) -> str | None : return value if isinstance ( value , str ) else None"
-reason = "SR-1.4's text-field rule as a one-line reader: a string or None. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
-
-[[allow]]
-id = "structure-optional-number-reader"
-pass = "exact"
-tokens = "( value : object ) -> float | None : if isinstance ( value , bool ) or not isinstance ( value , int | float ) : return None"
-shape = "( value : object ) -> float | None : if isinstance ( value , bool ) or not isinstance ( value , int | float ) : return None"
-reason = "SR-1.4 with the spec's 'a boolean is not a number' policy (SR-2.1, SR-3.2, SR-6.3): the guard that rejects a bool before accepting int or float. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin firmware.py."
-
-[[allow]]
-id = "structure-parse-structure-fill"
-pass = "shape"
-tokens = "N = N ( N = N ( N ) , N = N ( N ( N , S ) ) , N = N ( N = N ( N . N ( S ) ) ) , N = N . N , N = N . N , N = N ( N ( N , S ) ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
-shape = "N = N ( N = N ( N ) , N = N ( N ( N , S ) ) , N = N ( N = N ( N . N ( S ) ) ) , N = N . N , N = N . N , N = N ( N ( N , S ) ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
-reason = "parse_structure's Structure(...) call: every keyword is a structure/model.pyi field in pyi order, each filled from the section SR-3/SR-4 assign it. Shape pass only, this exact twelve-keyword shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "structure-parse-load-errors"
-pass = "shape"
-tokens = "N = S try : N = N . N ( N ( N ) ) except ( N . N , N ) as N : N = S { N } S { N } S S raise N ( N , N ) from N if not N ( N , N ) : N = S { N } S S raise N ( N , N ) return N"
-shape = "N = S try : N = N . N ( N ( N ) ) except ( N . N , N ) as N : N = S { N } S { N } S S raise N ( N , N ) from N if not N ( N , N ) : N = S { N } S S raise N ( N , N ) return N"
-reason = "SR-1.4's one fatal case in its two forms (not JSON, not a JSON object), each raised as LoxoneUnsupportedError with the message bound first as ruff EM101/EM102 require. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-parse-msinfo-fill"
-pass = "shape"
-tokens = "return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N . N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) if N ( N , N ) else None , N = N ( N . N ( S ) ) , )"
-shape = "return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N . N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) if N ( N , N ) else None , N = N ( N . N ( S ) ) , )"
-reason = "The MsInfo(...) fill: nineteen keywords in structure/model.pyi field order, each read from the msInfo key SR-3.1 names. Shape pass only, this exact shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/climate.py and parse.py."
-
-[[allow]]
-id = "structure-parse-current-user-fill"
-pass = "shape"
-tokens = "return N ( N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , )"
-shape = "return N ( N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , )"
-reason = "The CurrentUser(...) fill: the five model.pyi fields from the currentUser keys SR-3.1 names. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
-
-[[allow]]
-id = "structure-parse-room-fill"
-pass = "shape"
-tokens = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
-shape = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
-reason = "The rooms section loop of SR-3.4 (skip a non-object entry, SR-1.4) filling the four Room fields of model.pyi. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "structure-parse-operating-modes"
-pass = "shape"
-tokens = "N : N [ N , N ] = { } for N , N in N . N ( ) : N = N ( N ) if N is not None and N ( N , N ) : N [ N ] = N return N ( N )"
-shape = "N : N [ N , N ] = { } for N , N in N . N ( ) : N = N ( N ) if N is not None and N ( N , N ) : N [ N ] = N return N ( N )"
-reason = "The operatingModes loop of SR-3.5: keep an entry only when its key is a canonical id and its value is text. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/inputs.py."
-
-[[allow]]
-id = "structure-parse-weather-server"
-pass = "shape"
-tokens = "if not N ( N , N ) : return None return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
-shape = "if not N ( N , N ) : return None return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
-reason = "SR-3.6: None when the weatherServer section is absent, else the three WeatherServerInfo fields of model.pyi (states, formats from `format`, raw). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-parse-message-center"
-pass = "shape"
-tokens = "if not N ( N , N ) : return None N : N [ N , N ] = { } for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) , ) return N ( N )"
-shape = "if not N ( N , N ) : return None N : N [ N , N ] = { } for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) , ) return N ( N )"
-reason = "SR-3.7: None when messageCenter is absent, else one MessageCenterEntry per object entry with the four model.pyi fields. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-parse-lookup-record"
-pass = "shape"
-tokens = "@ N ( N = True , N = True , N = True ) class N : N : N [ N , N ] N : N [ N , N ]"
-shape = "@ N ( N = True , N = True , N = True ) class N : N : N [ N , N ] N : N [ N , N ]"
-reason = "A two-mapping internal record declared with the project's mandated record decorator (frozen, slots, kw_only). Declaration only, no logic. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/system.py and weather.py."
-
-[[allow]]
-id = "structure-parse-control-fill"
-pass = "shape"
-tokens = "return N ( N = N , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N = N ( N . N ( S ) ) or # ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N ) , N = N ( N . N ( S ) ) , )"
-shape = "return N ( N = N , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N = N ( N . N ( S ) ) or # ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N ) , N = N ( N . N ( S ) ) , )"
-reason = "The Control(...) fill: the structure/model.pyi fields in pyi order from the control keys SR-4.1 names (details.jLockable and details.hasHistory per SR-6.2). Shape pass only, this exact shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-parse-statistic-output-fill"
-pass = "shape"
-tokens = "return N ( N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , )"
-shape = "return N ( N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , )"
-reason = "The StatisticOutput(...) fill: the five model.pyi fields from the statistic output members SR-5.6 lists. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py."
-
-[[allow]]
-id = "structure-parse-string-map"
-pass = "shape"
-tokens = "if not N ( N , N ) : return N ( { } ) return N ( { N : N for N , N in N . N ( ) if N ( N , N ) and N ( N , N ) } )"
-shape = "if not N ( N , N ) : return N ( { } ) return N ( { N : N for N , N in N . N ( ) if N ( N , N ) and N ( N , N ) } )"
-reason = "SR-1.2's state-map rule: a non-mapping is the empty read-only map, else keep only string-to-string pairs, read-only (SR-1.5). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
-
-[[allow]]
-id = "structure-json-walk-accumulator-head"
-pass = "exact"
-tokens = "( node : object , found : set [ str ] ) -> None : if isinstance ( node , Mapping ) :"
-shape = "( node : object , found : set [ str ] ) -> None : if isinstance ( node , Mapping ) :"
-reason = "The head of a recursive JSON walk that adds into a caller-owned string set and branches on a mapping first (SR-4.2, any depth). Exact pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin index.py in two walkers."
-
-[[allow]]
-id = "structure-parse-load-signature-shape"
-pass = "shape"
-tokens = "( N : N | N | N [ N , N ] ) -> N [ N , N ] : if N ( N , N ) : return N"
-shape = "( N : N | N | N [ N , N ] ) -> N [ N , N ] : if N ( N , N ) : return N"
-reason = "The shape twin of structure-parse-load-signature (a three-member union parameter returning the mapping it was given). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "structure-parse-category-fill"
-pass = "shape"
-tokens = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
-shape = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
-reason = "The cats section loop of SR-3.4 filling the six Category fields of model.pyi. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
-
-[[allow]]
-id = "conftest-repo-root-paths"
-pass = "shape"
-fingerprint = 439590284266342286
-shape = ". N import N N = N ( N ) . N ( ) . N [ # ] N = N / S / S / S N ="
-reason = "One shape window of a test conftest's repository-root and data-directory constants (Path(__file__).resolve().parents[2] / 'docs' / 'spec' / 'vectors'). One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit tests/provenance/test_run_gate.py."
-
-[[allow]]
-id = "conftest-session-fixture-a"
-pass = "shape"
-fingerprint = 891674921241384330
-shape = "N . N ( N = S ) def N ( N : N [ N , N ] ) -> N : return N ( N ) @ N"
-reason = "One shape window of two chained session-scoped pytest fixtures (load the synthetic house, parse it once). One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "conftest-session-fixture-b"
-pass = "shape"
-fingerprint = 1143343300224061628
-shape = "def N ( N : N [ N , N ] ) -> N : return N ( N ) @ N . N ( N = S ) def"
-reason = "The next shape window of the same two session-scoped pytest fixtures. One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "conftest-session-fixture-c"
-pass = "shape"
-fingerprint = 1326477135887361927
-shape = ": N [ N , N ] ) -> N : return N ( N ) @ N . N ( N = S ) def N ( ) ->"
-reason = "The last shape window of the same two session-scoped pytest fixtures. One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
-
-[[allow]]
-id = "firmware-version-text-cases-shape-a"
-pass = "shape"
-fingerprint = 925300266118514634
-shape = ": return S if N ( N , N ) : return N . N ( ) if N ( N , ( N , N ) ) : return"
-reason = "One shape window of the SR-2.1 case list (see structure-version-text-cases). One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan (helpers.py)."
-
-[[allow]]
-id = "firmware-version-text-cases-shape-b"
-pass = "shape"
-fingerprint = 3521156632770562563
-shape = "N ) : return N . N ( ) if N ( N , ( N , N ) ) : return S . N ( N ( N )"
-reason = "The next shape window of the same SR-2.1 case list, through the list join. One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan."
-
-[[allow]]
-id = "parametrize-quad-row-number"
-pass = "shape"
-tokens = "( S , S , # , S ) ,"
-shape = "( S , S , # , S ) ,"
-reason = "One parametrize row of four values (str, str, number, str), here a format and its expected unit, precision and kind, the column order of FormatInfo in structure/units.pyi. Data only. Shape pass. Added for tests/structure/test_units.py (R.3 lane structure), which hit the pin test_units.py."
-
-[[allow]]
-id = "parametrize-quad-row-none"
-pass = "shape"
-tokens = "( S , S , None , S ) ,"
-shape = "( S , S , None , S ) ,"
-reason = "The same four-value parametrize row with None in the third place (a format with no precision). Data only. Shape pass. Added for tests/structure/test_units.py (R.3 lane structure)."
-
-[[allow]]
-id = "test-units-format-sample-list"
-pass = "shape"
-fingerprint = 4054362026526815018
-shape = ", S , S , S , S , S , S , S , S , S , S , S , S , S , S , S"
-reason = "One shape window of a list of sample format strings fed to a hypothesis strategy. Data only. One fingerprint. Added for tests/structure/test_units.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin contract.py."
-
-[[allow]]
-id = "json-number-not-bool-check"
-pass = "exact"
-tokens = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
-shape = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
-reason = "The standard Python test for 'a JSON number, never a bool' (bool is a subclass of int, so it must be refused first). docs/spec/structure.md SR-5.7 step 2 makes exactly this the definition of a number for a numeric format, and SR-2.1/SR-3.2/SR-6.3 apply the same rule. Added for src/aioloxone/structure/units.py (_as_float, structure lane round 2), which hit on an unrelated select.py helper of the reference with the same two-line guard."
-
-[[allow]]
 id = "jalousie-animation-table"
 pass = "exact"
 tokens = "{ 0 : CoverKind . BLIND , 1 : CoverKind . SHUTTER , 2 : CoverKind . CURTAIN , 4 : CoverKind . CURTAIN , 5 : CoverKind . CURTAIN , }"
 shape = "{ 0 : CoverKind . BLIND , 1 : CoverKind . SHUTTER , 2 : CoverKind . CURTAIN , 4 : CoverKind . CURTAIN , 5 : CoverKind . CURTAIN , }"
 reason = "The Jalousie details.animation table as data: 0 Blinds, 1 Shutters, 2/4/5 Curtain [D SF v17 §Jalousie 3694-3701], with 3 and 6 deliberately absent (docs/spec/controls/shading.md §The animation values the document does not name; vector ctl-sh-016). The CoverKind member names are pinned by docs/provenance/interface/aioloxone/controls/shading.pyi. Exact pass only (the shape pass already masks a five-row table via structure-int-keyed-member-table). Added for src/aioloxone/controls/shading.py (JALOUSIE_ANIMATIONS, R.3 lane controls-shading)."
-
-[[allow]]
-id = "gate-animation-table"
-snippet = """{0: CoverKind.GARAGE, 1: CoverKind.GATE, 2: CoverKind.GATE, 3: CoverKind.GATE, 4: CoverKind.DOOR, 5: CoverKind.DOOR,}"""
-reason = "The Gate details.animation table as data: 0 garage door, 1-3 gates, 4-5 folding doors [D SF v17 §Gate 2834-2840; docs/spec/controls/shading.md, Device-class mapping]. The CoverKind member names are pinned by docs/provenance/interface/aioloxone/controls/shading.pyi. Both passes: in the shape pass this is any six-row int-to-member table literal, data only. Added for src/aioloxone/controls/shading.py (GATE_ANIMATIONS, R.3 lane controls-shading)."
-
-[[allow]]
-id = "nfc-history-type-table"
-snippet = """{0: NfcHistoryType.CODE, 1: NfcHistoryType.CODE_NAMED, 2: NfcHistoryType.CODE_AMBIGUOUS, 3: NfcHistoryType.NFC, 4: NfcHistoryType.NFC_NAMED, 5: NfcHistoryType.NFC_AMBIGUOUS, 6: NfcHistoryType.APP, 7: NfcHistoryType.DENIED_CODE, 8: NfcHistoryType.DENIED_NFC, 9: NfcHistoryType.DENIED_APP, 10: NfcHistoryType.ALLOWED_EXTERNAL, 11: NfcHistoryType.DENIED_EXTERNAL, 12: NfcHistoryType.CODE_DISABLED, 13: NfcHistoryType.NFC_DISABLED,}"""
-reason = "The NFC history entry type table 0-13 in the document's order [D SF v17 §NFC Code Touch 3916-3931; docs/spec/controls/access-security.md; vectors ctl-se-014/015]; the NfcHistoryType members are pinned by docs/provenance/interface/aioloxone/controls/security.pyi. Data only, both passes. Added for src/aioloxone/controls/security.py (NFC_HISTORY_TYPES, R.3 lane controls-shading)."
-
-[[allow]]
-id = "intercom-device-state-table"
-snippet = """{0: IntercomDeviceState.UNKNOWN, 1: IntercomDeviceState.OK, 2: IntercomDeviceState.REBOOTING, 3: IntercomDeviceState.INITIALIZING,}"""
-reason = "The IntercomV2 deviceState table 0 unknown, 1 ok, 2 rebooting, 3 initializing [D SF v17 §IntercomV2 3591-3595; docs/spec/controls/intercom.md]; the IntercomDeviceState members are pinned by docs/provenance/interface/aioloxone/controls/intercom.pyi. Data only, both passes. Added for src/aioloxone/controls/intercom.py (INTERCOM_DEVICE_STATES, R.3 lane controls-shading)."
-
-[[allow]]
-id = "annotated-final-number-run"
-pass = "shape"
-tokens = "N : N [ N ] = # N : N [ N ] = # N : N [ N ] = #"
-shape = "N : N [ N ] = # N : N [ N ] = # N : N [ N ] = #"
-reason = "Three consecutive annotated numeric constants (`NAME: Final[int] = n`): the annotated twin of numeric-constant-run. Data only. Added for src/aioloxone/controls/security.py (the module's named state keys and NFC output bounds, R.3 lane controls-shading)."
-
-[[allow]]
-id = "strenum-class-head"
-pass = "shape"
-tokens = "class N ( N ) : N = S N = S N = S"
-shape = "class N ( N ) : N = S N = S N = S"
-reason = "A class with one base whose body opens with three string-valued members: a StrEnum declaration whose members and values docs/provenance/interface/aioloxone/controls/*.pyi pins verbatim (the interface mask hides them from the pre-rewrite scan, not from the reference scan). Added for src/aioloxone/controls/security.py (AlarmMode, AlarmAction, SmokeCause, NfcHistoryType; R.3 lane controls-shading), whose enum run hit the reference light.py and const.py; it also clears the CoverKind/MotionDirection/WindowPosition/JalousieAutoMode run of src/aioloxone/controls/shading.py."
-
-[[allow]]
-id = "controls-integral-code-reader"
-snippet = '''
-def _whole(value: object) -> int | None:
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-'''
-reason = "An integral-code reader on top of a number reader: a code is a whole number, a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4; vector ctl-sh-016 pins '4' and 4.0 as 4, 4.5 as nothing). The integrality test `n is None or n != int(n)` is the stock Python spelling. Added for src/aioloxone/controls/shading.py and intercom.py (R.3 lane controls-shading), which hit the pin's climate.py."
-
-[[allow]]
-id = "controls-digital-reader"
-snippet = '''
-def _digital(value: object) -> bool | None:
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is None:
-        return None
-    return number != 0
-'''
-reason = "The digital-value reader docs/spec/controls/README.md §Value reading states rule by rule: a boolean payload is a boolean (rule 2), a number decodes as non-zero (rule 4), an unreadable value is no information (rule 3). Same signature as the pinned _shared.raw_bool (docs/provenance/interface/aioloxone/controls/_shared.pyi), which the lane may not read. Added for src/aioloxone/controls/shading.py, security.py and intercom.py (R.3 lane controls-shading), which hit the pin's _shared.py."
-
-[[allow]]
-id = "clamp-min-max"
-pass = "exact"
-tokens = "def _clamp ( value : float , low : float , high : float ) -> float : return min ( max ( value , low ) , high )"
-shape = "def _clamp ( value : float , low : float , high : float ) -> float : return min ( max ( value , low ) , high )"
-reason = "The stock clamp one-liner, min(max(v, lo), hi); docs/spec/controls/README.md §Arguments out of range makes clamping the rule for every continuous scale. Exact pass only. Added for src/aioloxone/controls/shading.py (R.3 lane controls-shading), which hit the pin's climate.py."
-
-[[allow]]
-id = "keyword-field-fill-from-mapping"
-pass = "shape"
-tokens = "N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
-shape = "N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
-reason = "Three keyword arguments, each one reader applied to one key of a mapping: building a record whose field names the interface snapshot pins from the wire keys the spec names. The shape-pass generalisation of the structure-parse-*-fill entries. Added for src/aioloxone/controls/shading.py (WindowContact from details.windows, docs/spec/controls/shading.md §WindowMonitor), security.py (NfcAccessEvent, access-security.md §NFC) and intercom.py (SecuredDetails, intercom.md), R.3 lane controls-shading."
-
-[[allow]]
-id = "test-shading-public-names-import"
-pass = "exact"
-tokens = "Window , WindowContact , WindowMonitor , WindowPosition , central_members , cover_kind , gate_position_command , gate_stop_command , has_lock_info , jalousie_auto_command , jalousie_auto_mode , jalousie_open_percent , jalousie_position_command , lamelle_command , parse_window_states , window_open_command , window_position , window_stop_command , window_unlocked , )"
-shape = "Window , WindowContact , WindowMonitor , WindowPosition , central_members , cover_kind , gate_position_command , gate_stop_command , has_lock_info , jalousie_auto_command , jalousie_auto_mode , jalousie_open_percent , jalousie_position_command , lamelle_command , parse_window_states , window_open_command , window_position , window_stop_command , window_unlocked , )"
-reason = "Public names of docs/provenance/interface/aioloxone/controls/shading.pyi in ruff's isort order: a test importing the module under test (as framing-public-names-import). Added for tests/controls/test_shading.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-security-public-names-import"
-pass = "exact"
-tokens = "alarm_ack_command , alarm_arm_command , alarm_command , alarm_delay , alarm_disarm_command , alarm_mode_from_states , nfc_access_events , nfc_timestamp , requires_code , smoke_causes , tracker_entries , unix_timestamp , )"
-shape = "alarm_ack_command , alarm_arm_command , alarm_command , alarm_delay , alarm_disarm_command , alarm_mode_from_states , nfc_access_events , nfc_timestamp , requires_code , smoke_causes , tracker_entries , unix_timestamp , )"
-reason = "Public function names of docs/provenance/interface/aioloxone/controls/security.pyi in ruff's isort order: a test importing the module under test. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-intercom-public-names-import"
-pass = "exact"
-tokens = "Intercom , IntercomDeviceState , IntercomOutput , IntercomV2 , SecuredDetails , StreamAddressParts , bell_active , parse_last_bell_events , parse_secured_details , secured_details_request , )"
-shape = "Intercom , IntercomDeviceState , IntercomOutput , IntercomV2 , SecuredDetails , StreamAddressParts , bell_active , parse_last_bell_events , parse_secured_details , secured_details_request , )"
-reason = "Public names of docs/provenance/interface/aioloxone/controls/intercom.pyi in ruff's isort order: a test importing the module under test. Added for tests/controls/test_intercom.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-alarm-mode-truth-table-head"
-pass = "exact"
-tokens = '( ( "armed" , "disabled_move" , "mode" ) , [ ( 0 , 0 , AlarmMode . DISARMED ) , ( 0 , 1 , AlarmMode . DISARMED ) ,'
-shape = '( ( "armed" , "disabled_move" , "mode" ) , [ ( 0 , 0 , AlarmMode . DISARMED ) , ( 0 , 1 , AlarmMode . DISARMED ) ,'
-reason = "The head of a parametrised truth table over alarm_mode_from_states(armed, disabled_move): the column names are the pinned parameter names (docs/provenance/interface/aioloxone/controls/security.pyi) and the first two rows are the not-armed rows of the decision table docs/spec/controls/access-security.md §Alarm and vector ctl-se-016 fix. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-smoke-cause-table-head"
-pass = "exact"
-tokens = '( ( "bits" , "causes" ) , [ ( 0 , frozenset ( ) ) , ( 1 , frozenset ( { SmokeCause . SMOKE } ) ) ,'
-shape = '( ( "bits" , "causes" ) , [ ( 0 , frozenset ( ) ) , ( 1 , frozenset ( { SmokeCause . SMOKE } ) ) ,'
-reason = "The head of a parametrised decode table over smoke_causes(bits): the pinned parameter name (docs/provenance/interface/aioloxone/controls/security.pyi) and the first two rows of the alarmCause bit table, 0 = no cause and 1 = smoke [D SF v17 §SmokeAlarm 5261-5266]. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-requires-code-both-values"
-pass = "exact"
-tokens = "assert requires_code ( is_secured = True ) is True assert requires_code ( is_secured = False )"
-shape = "assert requires_code ( is_secured = True ) is True assert requires_code ( is_secured = False )"
-reason = "The two possible calls of the pinned keyword-only requires_code(*, is_secured) (docs/provenance/interface/aioloxone/controls/security.pyi; vector ctl-se-008). Added for tests/controls/test_security.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "test-command-word-assertion-run"
-pass = "shape"
-tokens = "assert N . N ( ) == S assert N . N ( ) == S"
-shape = "assert N . N ( ) == S assert N . N ( ) == S"
-reason = "Consecutive asserts that a no-argument command builder returns its documented word (`assert gate.open_command() == 'open'`): one line per command row of a family spec table. Added for tests/controls/test_shading.py and test_security.py (R.3 lane controls-shading)."
-
-[[allow]]
-id = "parametrize-int-pair-member-rows"
-pass = "shape"
-tokens = "( # , # , N . N ) , ( # , # , N . N ) ,"
-shape = "( # , # , N . N ) , ( # , # , N . N ) ,"
-reason = "Two parametrize rows of two numbers and an enum member: a decision table over two streamed values and the decoded result. Data only. Added for tests/controls/test_security.py (the alarm_mode_from_states table, docs/spec/controls/access-security.md §Alarm, vector ctl-se-016; R.3 lane controls-shading)."
-
-[[allow]]
-id = "parametrize-int-member-rows"
-pass = "shape"
-tokens = "( # , N . N ) , ( # , N . N ) ,"
-shape = "( # , N . N ) , ( # , N . N ) ,"
-reason = "Two parametrize rows of a number and an enum member: a code-to-member decode table. Data only. Added for tests/controls/test_shading.py (the cover_kind and window-position tables, docs/spec/controls/shading.md; R.3 lane controls-shading)."
-
-[[allow]]
-id = "jog-pair-assertions"
-pass = "shape"
-tokens = "assert N . N ( N = True ) == S assert N . N ( N = False ) == S"
-shape = "assert N . N ( N = True ) == S assert N . N ( N = False ) == S"
-reason = "The two calls of a builder with one keyword-only boolean, each asserted against its documented word (`jog_open_command(start=True) == 'open/on'`, `start=False` -> 'open/off'). Pinned signatures (docs/provenance/interface/aioloxone/controls/shading.pyi), words from docs/spec/controls/shading.md §Window. Added for tests/controls/test_shading.py (R.3 lane controls-shading)."
-
-# --- R.3 lane `controls-energy` (patch 38): windows the R.3 controls-energy review
-# judged FORCED (docs/spec/controls/{README,energy,audio,weather,system}.md, the
-# controls-energy-audio-weather-system vectors, docs/provenance/interface/aioloxone/
-# {controls,structure,protocol}/*.pyi, Loxone state and child names) or boilerplate,
-# branch wp/R.3-controls-energy f896d9e. The DERIVED spans are deliberately not
-# excused: the hand-written decode scaffolding (record loops and reader-call
-# keyword fills) of energy.py, system.py and weather.py, energy.py _registers_for
-# and the load_definitions accumulators, system.py parse_sys_info's grouping,
-# weather.py _parse_type_texts, and the test_energy supply_time_remaining instant.
-# They go back to the lane. Every entry is necessary: dropping any one re-flags or
-# adds hits to a lane file. ---
 
 [[allow]]
 id = "sys-info-known-children-set"
@@ -730,392 +52,11 @@ shape = '( "actual" , "total" , "totalNeg" , "storage" , "totalDay" , "totalWeek
 reason = "The twelve Meter register states in the order docs/spec/controls/energy.md §Meter states them (actual, total, totalNeg, storage, totalDay/Week/Month/Year, totalNeg{Day,Week,Month,Year}; v17 §Meter 4398-4430): Structure File state names as a tuple literal, data only. Exact pass. Added for src/aioloxone/controls/energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin energy.py."
 
 [[allow]]
-id = "controls-number-reader-guard"
-pass = "exact"
-tokens = 'if isinstance ( value , bool ) or value is None : return None if isinstance ( value , ( int , float ) ) :'
-shape = 'if isinstance ( value , bool ) or value is None : return None if isinstance ( value , ( int , float ) ) :'
-reason = "README §Value reading rules 2-3 as the opening of a number reader: refuse a bool (a bool is not a number, and bool subclasses int) or a missing value before accepting int or float. The json-number-not-bool-check guard with the None test folded in. Exact pass. Added for src/aioloxone/controls/energy.py, media.py and system.py (_number, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin controls/_shared.py and the reference sensor.py."
-
-[[allow]]
-id = "controls-number-reader-guard-shape"
-pass = "shape"
-tokens = 'if N ( N , N ) or N is None : return None if N ( N , ( N , N ) ) :'
-shape = 'if N ( N , N ) or N is None : return None if N ( N , ( N , N ) ) :'
-reason = "The shape of controls-number-reader-guard (the bool-or-missing refusal, then the int/float test), for the reference scan's shape pass. Shape pass. Added for src/aioloxone/controls/energy.py, media.py and system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the reference sensor.py."
-
-[[allow]]
-id = "controls-flag-reader-bool-first"
-pass = "exact"
-tokens = 'if isinstance ( value , bool ) : return value if isinstance ( value , ( int , float ) ) :'
-shape = 'if isinstance ( value , bool ) : return value if isinstance ( value , ( int , float ) ) :'
-reason = "README §Value reading rule 2 for a flag reader: a bool is returned as the fact it is, and only then is a number read (0 is off, a value, not absence). Exact pass. Added for src/aioloxone/controls/weather.py (_flag, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the reference binary_sensor.py."
-
-[[allow]]
-id = "message-center-block-field-map"
-pass = "exact"
-tokens = 'uuid = entry . uuid , name = entry . name , uuid_action = entry . uuid_action or entry . uuid , changed_state_uuid = entry . states . get ( "changed" ) ,'
-shape = 'uuid = entry . uuid , name = entry . name , uuid_action = entry . uuid_action or entry . uuid , changed_state_uuid = entry . states . get ( "changed" ) ,'
-reason = "MessageCenter.from_section_entry: each keyword is a controls/system.pyi MessageCenter field filled from the structure/model.pyi MessageCenterEntry field of the same meaning; the uuidAction-falls-back-to-the-key rule is docs/spec/structure.md's, and changed is the one state system.md §Message Center documents. Exact pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin system.py."
-
-[[allow]]
-id = "message-center-block-field-map-shape"
-pass = "shape"
-tokens = 'N = N . N , N = N . N , N = N . N or N . N , N = N . N . N ( S ) , )'
-shape = 'N = N . N , N = N . N , N = N . N or N . N , N = N . N . N ( S ) , )'
-reason = "The shape of message-center-block-field-map, through the closing parenthesis. Shape pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "sys-info-children-split"
-pass = "exact"
-tokens = 'return { tag : nodes for tag , nodes in self . children . items ( ) if tag'
-shape = 'return { tag : nodes for tag , nodes in self . children . items ( ) if tag'
-reason = "SysInfo.known_children / unknown_children (both pinned by controls/system.pyi over the pinned children mapping): the one-line filter of children by membership in KNOWN_SYS_INFO_CHILDREN that system.md's known/unknown split defines. The common prefix of both properties. Exact pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin system.py."
-
-[[allow]]
-id = "audio-step-volume-command"
-pass = "exact"
-tokens = 'return Command ( uuid = self . uuid_action , action = volume_step_command ( up = up , volume_modes = self . volume_modes ) )'
-shape = 'return Command ( uuid = self . uuid_action , action = volume_step_command ( up = up , volume_modes = self . volume_modes ) )'
-reason = "AudioZoneV2.step_volume delegating to volume_step_command: method, builder and both keyword names are pinned by controls/media.pyi, and Command(uuid, action) is the contract's. Exact pass. Added for src/aioloxone/controls/media.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin media.py."
-
-[[allow]]
-id = "audio-tts-optional-volume"
-pass = "shape"
-tokens = 'N = N ( N , N = S , N = S , N = S ) if N is None : return S S { N } S return S S { N } S { N ( N ) } S'
-shape = 'N = N ( N , N = S , N = S , N = S ) if N is None : return S S { N } S return S S { N } S { N ( N ) } S'
-reason = "tts_command: quote() with safe='' and an explicit UTF-8 encoding (audio.md §Commands: every character outside the RFC 3986 unreserved set), then tts/{text} or tts/{text}/{volume} for the optional volume the spec's tts/{text}[/{volume}] form describes. This exact shape. Shape pass. Added for src/aioloxone/controls/media.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin media.py."
-
-[[allow]]
-id = "weather-snapshot-from-table"
-pass = "exact"
-tokens = 'WeatherSnapshot ( uuid = table . uuid , last_update = table . last_update , entries = tuple ( ForecastEntry ( raw = entry ) for entry in table . forecasts ) ,'
-shape = 'WeatherSnapshot ( uuid = table . uuid , last_update = table . last_update , entries = tuple ( ForecastEntry ( raw = entry ) for entry in table . forecasts ) ,'
-reason = "decode_weather_table: controls/weather.pyi WeatherSnapshot fields filled from protocol WeatherTableEntry fields, one ForecastEntry(raw=...) per forecast: the controls-side twin of weather-event-field-map. Exact pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin weather.py."
-
-[[allow]]
-id = "weather-snapshot-from-table-shape"
-pass = "shape"
-tokens = 'return N ( N = N . N , N = N . N , N = N ( N ( N = N ) for N in N . N ) ,'
-shape = 'return N ( N = N . N , N = N . N , N = N ( N ( N = N ) for N in N . N ) ,'
-reason = "The shape of weather-snapshot-from-table. Shape pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "weather-state-name-inverse"
-pass = "exact"
-tokens = 'for name , state_uuid in self . states . items ( ) : if state_uuid == uuid : return name return None'
-shape = 'for name , state_uuid in self . states . items ( ) : if state_uuid == uuid : return name return None'
-reason = "WeatherServer.state_name (pinned by controls/weather.pyi): weather.md says it inverts the states map, unknown uuid gives None; this is that reverse lookup over the name-to-uuid map and nothing else. Exact pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin weather.py."
-
-[[allow]]
-id = "weather-state-name-inverse-shape"
-pass = "shape"
-tokens = 'for N , N in N . N . N ( ) : if N == N : return N return None'
-shape = 'for N , N in N . N . N ( ) : if N == N : return N return None'
-reason = "The shape of weather-state-name-inverse. Shape pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "test-energy-public-names-import"
-pass = "exact"
-tokens = 'from aioloxone . controls . energy import ( DEFAULT_FORMAT , EFM_VIEWS , NO_PRICE_SENTINEL , TYPES , EnergyFlowMonitor , EnergyFlowNode , EnergyFlowNodeType , EnergyManager , EnergyManager2 , EnergyRole , FlowKind , LoadManager , ManagedLoad , ManagedLoad2 , Meter , MeterType , PowerUnit , PowerUnitFlag , PVProductionForecast , SpotForecast , SpotPriceOptimizer , Wallbox , Wallbox2 , WallboxManager , device_info_flags , flow_kind , fuse_outputs , load_manager_mask , meter_format , meter_registers , node_value_command , parse_energy_flow_nodes , parse_energy_manager2_loads , parse_energy_manager_loads , parse_pv_forecasts , parse_spot_forecasts , parse_wallbox_manager_nodes , parse_wallbox_session , storage_percent , supply_time_remaining , totals_command , )'
-shape = 'from aioloxone . controls . energy import ( DEFAULT_FORMAT , EFM_VIEWS , NO_PRICE_SENTINEL , TYPES , EnergyFlowMonitor , EnergyFlowNode , EnergyFlowNodeType , EnergyManager , EnergyManager2 , EnergyRole , FlowKind , LoadManager , ManagedLoad , ManagedLoad2 , Meter , MeterType , PowerUnit , PowerUnitFlag , PVProductionForecast , SpotForecast , SpotPriceOptimizer , Wallbox , Wallbox2 , WallboxManager , device_info_flags , flow_kind , fuse_outputs , load_manager_mask , meter_format , meter_registers , node_value_command , parse_energy_flow_nodes , parse_energy_manager2_loads , parse_energy_manager_loads , parse_pv_forecasts , parse_spot_forecasts , parse_wallbox_manager_nodes , parse_wallbox_session , storage_percent , supply_time_remaining , totals_command , )'
-reason = "A test importing the public names of aioloxone.controls.energy (controls/energy.pyi plus the lane's named constants), in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass. Added for tests/controls/test_energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "test-system-public-names-import"
-pass = "exact"
-tokens = 'from aioloxone . controls . system import ( KNOWN_SYS_INFO_CHILDREN , MAX_SYS_INFO_BYTES , MESSAGE_CENTER_GET_ENTRIES_COMMAND , SUNRISE_UNIT_SECONDS , SUNSET_UNIT_SECONDS , TYPES , CfgApi , MessageCenter , MessageCenterSummary , MessageEntry , Notification , NotificationLevel , Severity , SysInfo , SysInfoNode , coerce_severity , message_center_entry_timestamp , message_center_issue_id , message_center_summary , parse_cfg_api , parse_message_entries , parse_notification , parse_sys_info , sun_times , )'
-shape = 'from aioloxone . controls . system import ( KNOWN_SYS_INFO_CHILDREN , MAX_SYS_INFO_BYTES , MESSAGE_CENTER_GET_ENTRIES_COMMAND , SUNRISE_UNIT_SECONDS , SUNSET_UNIT_SECONDS , TYPES , CfgApi , MessageCenter , MessageCenterSummary , MessageEntry , Notification , NotificationLevel , Severity , SysInfo , SysInfoNode , coerce_severity , message_center_entry_timestamp , message_center_issue_id , message_center_summary , parse_cfg_api , parse_message_entries , parse_notification , parse_sys_info , sun_times , )'
-reason = "A test importing the public names of aioloxone.controls.system (controls/system.pyi plus the spec-named KNOWN_SYS_INFO_CHILDREN and the two sun-unit constants), in ruff isort's order. This exact list only. Exact pass. Added for tests/controls/test_system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "test-sys-info-lifted-field-asserts"
-pass = "shape"
-tokens = 'assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N [ S ] == S assert N . N ( S ) == { S : S } assert N . N ( S ) == { }'
-shape = 'assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N [ S ] == S assert N . N ( S ) == { S : S } assert N . N ( S ) == { }'
-reason = "One assert per root attribute system.md lifts to a named field (Version, ContentVersion, Boot, Load, IP, Name; the SysInfo fields of controls/system.pyi), then the raw mapping and the counters lookup: test arrangement, no logic. This exact run only. Shape pass. Added for tests/controls/test_system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin test_system.py."
-
-[[allow]]
-id = "test-weather-server-info-empty"
-pass = "exact"
-tokens = 'info = WeatherServerInfo ( states = { } , formats = { } , raw = {'
-shape = 'info = WeatherServerInfo ( states = { } , formats = { } , raw = {'
-reason = "A test building the structure/model.pyi WeatherServerInfo with its three fields, states and formats empty, to feed raw section keys: test arrangement. Exact pass. Added for tests/controls/test_weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
-
-[[allow]]
-id = "int-text-reader-tail"
-pass = "exact"
-tokens = 'try : return int ( value . strip ( ) ) except ValueError : return None'
-shape = 'try : return int ( value . strip ( ) ) except ValueError : return None'
-reason = "README §Value reading rule 4 (a numeric string is a number) as the str branch of an int reader: strip, int(), and no information on ValueError. Exact pass. Added for tests/controls/test_weather.py (read_int, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin lighting.py and the reference lightcontroller.py."
-
-[[allow]]
-id = "enum-keyed-enum-table"
-pass = "shape"
-tokens = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
-shape = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
-reason = "A closed dict literal of exactly five Enum.MEMBER: Enum.MEMBER pairs: a lookup table between two enums, data only. Here the EnergyFlowMonitor sign conventions energy.md §EnergyFlowMonitor states per node type (D §EFM 2643-2668; vector ctl-en-011), one table per sign, one row per documented node type (Grid, Storage, Production, Load, Wallbox). Shape pass. Added for src/aioloxone/controls/energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin climate.py."
-
-# --- R.3 lane `controls-climate` (patch 39): windows the R.3 controls-climate review
-# judged FORCED (docs/spec/controls/{README,climate,ventilation,daytimer}.md and
-# inputs.md §Digital, the controls-climate vectors and the ctl-dt-* cases,
-# docs/provenance/interface/aioloxone/{contract,controls/climate,controls/daytimer}.pyi,
-# the Clean fixture tests/fixtures/controls/A.11.json, Loxone state names) or
-# boilerplate, branch wp/R.3-controls-climate 5770084. The DERIVED span is
-# deliberately not excused: climate.py `_flag`, the digital reader whose number
-# branch and text-word branch depart from inputs.md §Digital (it reads -1 as on and
-# accepts "true"/"false" text). It goes back to the lane. One FORCED shape window
-# is left unexcused on purpose: parse_override_entries' skip of a record without
-# start/end has the same shape fingerprint as a controls-energy record loop the
-# patch-38 review judged DERIVED, so excusing it would erode that lane's evidence.
-# Every entry is necessary: dropping any one re-flags or adds hits to a lane file. ---
-
-[[allow]]
-id = "climate-integral-code-reader"
-snippet = '''
-def _integral(value: object) -> int | None:
-    number = _number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
-'''
-reason = "The integral-code reader of controls-integral-code-reader with the other stock integrality test (`float.is_integer()` instead of `n != int(n)`): a code, id or count is a whole number, a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Both passes. Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin inputs.py."
-
-[[allow]]
-id = "irc-v2-operating-mode-climate-table"
-snippet = '''{OperatingMode.OFF: ClimateMode.OFF, OperatingMode.AUTO_HEAT_COOL: ClimateMode.AUTO, OperatingMode.AUTO_HEAT: ClimateMode.AUTO, OperatingMode.AUTO_COOL: ClimateMode.AUTO, OperatingMode.MANUAL_HEAT_COOL: ClimateMode.HEAT_COOL, OperatingMode.MANUAL_HEAT: ClimateMode.HEAT, OperatingMode.MANUAL_COOL: ClimateMode.COOL,}'''
-reason = "The seven IRCv2 operating modes in the order of docs/spec/controls/climate.md §IRoomControllerV2 (-1 Off ... 5 Manual cool; D §IRCv2 3064-3078), each mapped onto the ClimateMode member that section's Mode presentation rule states: every automatic code (0, 1 heat only, 2 cool only) onto AUTO, the manual codes onto their side (S owner ruling 2026-11-11, vector ctl-cl-034). Both enums' members are pinned by docs/provenance/interface/aioloxone/controls/climate.pyi (OperatingMode.climate_mode is the pinned reader). Data only, both passes (the shape pass sees any seven-row Enum.MEMBER: Enum.MEMBER table, the seven-row twin of enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py. Re-cut for the owner ruling of 2026-11-11 (proposed patch 45, branch wp/climate-auto-modes)."
-
-[[allow]]
-id = "ac-mode-action-table"
-pass = "exact"
-tokens = "{ AcControlMode . AUTO : ClimateAction . IDLE , AcControlMode . HEAT : ClimateAction . HEATING , AcControlMode . COOL : ClimateAction . COOLING , AcControlMode . DRY : ClimateAction . DRYING , AcControlMode . FAN : ClimateAction . FAN , }"
-shape = "{ AcControlMode . AUTO : ClimateAction . IDLE , AcControlMode . HEAT : ClimateAction . HEATING , AcControlMode . COOL : ClimateAction . COOLING , AcControlMode . DRY : ClimateAction . DRYING , AcControlMode . FAN : ClimateAction . FAN , }"
-reason = "The action half of the AcControl mode reading climate.md §AcControl says lives in exactly two tables (1 auto, 2 heat, 3 cool, 4 dry, 5 fan [X] -> [I] LC-A.11-2), one row per AcControlMode member, values the ClimateAction members pinned by docs/provenance/interface/aioloxone/controls/climate.pyi. Data only. Exact pass (the shape pass is enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "ac-mode-climate-mode-table"
-pass = "exact"
-tokens = "{ AcControlMode . AUTO : ClimateMode . AUTO , AcControlMode . HEAT : ClimateMode . HEAT , AcControlMode . COOL : ClimateMode . COOL , AcControlMode . DRY : ClimateMode . DRY , AcControlMode . FAN : ClimateMode . FAN_ONLY , }"
-shape = "{ AcControlMode . AUTO : ClimateMode . AUTO , AcControlMode . HEAT : ClimateMode . HEAT , AcControlMode . COOL : ClimateMode . COOL , AcControlMode . DRY : ClimateMode . DRY , AcControlMode . FAN : ClimateMode . FAN_ONLY , }"
-reason = "The climate-mode half of the same two-table AcControl reading (climate.md §AcControl, LC-A.11-2): one row per AcControlMode member onto the pinned ClimateMode members. Data only. Exact pass. Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "ventilation-details-list-fields"
-pass = "exact"
-tokens = "modes = ventilation_modes ( details ) , timer_profiles = ventilation_presets ( details ) , )"
-shape = "modes = ventilation_modes ( details ) , timer_profiles = ventilation_presets ( details ) , )"
-reason = "The last two VentilationDetails fields filled by the two pinned readers of the same details mapping (field names, reader names and the `details` parameter all in docs/provenance/interface/aioloxone/controls/climate.pyi; ventilation.md §States, Details). Exact pass. Added for src/aioloxone/controls/climate.py (Ventilation.typed_details, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "packed-temperature-int16-field"
-pass = "shape"
-tokens = "N : N | None = None if N : N = ( N >> # ) & N if N >= N : N -= N"
-shape = "N : N | None = None if N : N = ( N >> # ) & N if N >= N : N -= N"
-reason = "climate.md §Number encodings rule 2 as code: only a value with the 0x10 flag carries a target (vector ctl-cl-007: no flag, no temperature), and the target is the 16 bits above the flag byte read as int16 - shift, mask, then the stock two's-complement correction (subtract 2**16 at or above 2**15; vectors ctl-cl-003/006). Shape pass. Added for src/aioloxone/controls/climate.py (unpack_custom_temperature, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "packed-temperature-record-fill"
-pass = "shape"
-tokens = "return N ( N = N , N = N , N = N , N = N , N = N ( N & N ) , N = N ( N & N ) , )"
-shape = "return N ( N = N , N = N , N = N , N = N , N = N ( N & N ) , N = N ( N & N ) , )"
-reason = "The pinned CustomTemperature record (raw, mode, is_custom, temperature, heating_allowed, cooling_allowed; docs/provenance/interface/aioloxone/controls/climate.pyi) filled in field order, the two permissions as the flag tests climate.md §Number encodings rule 2 defines (0x20 heating, 0x40 cooling; vector ctl-cl-006). Shape pass. Added for src/aioloxone/controls/climate.py (unpack_custom_temperature, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "optional-text-reader-shape"
-pass = "shape"
-tokens = "def N ( N : N ) -> N | None : return N if N ( N , N ) else None"
-shape = "def N ( N : N ) -> N | None : return N if N ( N , N ) else None"
-reason = "The shape of structure-optional-text-reader (a one-line reader: the value if it has the type, else no information; README §Value reading rule 3). Shape pass. Added for src/aioloxone/controls/climate.py (_text, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "inline-json-text-accepted-shape"
-pass = "shape"
-tokens = "if N ( N , N ) : try : N = N . N ( N ) except ( N , N ) :"
-shape = "if N ( N , N ) : try : N = N . N ( N ) except ( N , N ) :"
-reason = "The shape of structure-json-text-or-redact with a two-exception handler: a value that arrives as inline JSON text is parsed first, a parse failure is caught. climate.md §AcControl ('either uuids or inline JSON text - accept both shapes [O shape]') and the overrideEntries/controlInfo JSON states make accepting both shapes the rule. Shape pass. Added for src/aioloxone/controls/climate.py (_as_list, _as_mapping; R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin inputs.py."
-
-[[allow]]
-id = "guard-then-table-with-unknown-default"
-pass = "shape"
-tokens = ": return N . N N = N ( N ) if N is None : return N . N return N . N"
-shape = ": return N . N N = N ( N ) if N is None : return N . N return N . N"
-reason = "The rule order climate.md states twice: a guard that wins over any mode value (AcControl: off is idle/off whatever the mode number says; IRoomController: service mode 1 wins), then an unreadable code reads as the stated fallback, then the one table lookup with that fallback for unknown codes (README §Value reading rule 3, never a guess). Shape pass. Added for src/aioloxone/controls/climate.py (ac_action, ac_climate_mode, IRoomController.climate_mode; R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
-
-[[allow]]
-id = "ventilation-preset-field-fill"
-pass = "shape"
-tokens = "N = N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
-shape = "N = N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
-reason = "VentilationPreset (index, name, interval_seconds, speed_percent, speed_changeable; pinned in that order by docs/provenance/interface/aioloxone/controls/climate.pyi) filled from the timerProfiles keys ventilation.md §States/Details lists (name, interval, speed.value, speed.enabled); the '' and 0 fallbacks are what the pinned non-optional str and int fields leave. Shape pass. Added for src/aioloxone/controls/climate.py (ventilation_presets, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin energy.py and structure/parse.py."
-
-[[allow]]
-id = "typed-states-role-fill"
-pass = "shape"
-tokens = "N = N ( N , S ) , N = N ( N , S ) , N = N ( N , S ) ,"
-shape = "N = N ( N , S ) , N = N ( N , S ) , N = N ( N , S ) ,"
-reason = "A typed-states record filled one field per documented state role, each the role reader applied to the state's wire name: field names pinned by docs/provenance/interface/aioloxone/controls/{climate,daytimer}.pyi (IRoomControllerV2States, DaytimerStates), wire names from the climate.md and daytimer.md state tables. Shape pass. Added for src/aioloxone/controls/climate.py and daytimer.py (typed_states, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin intercom.py."
-
-[[allow]]
-id = "string-keyed-name-table"
-pass = "shape"
-tokens = "S : N , S : N , S : N , S : N ,"
-shape = "S : N , S : N , S : N , S : N ,"
-reason = "Four rows of a dict literal from a string key to a bare name: a dispatch table, data only (the bare-name twin of string-keyed-attribute-dict). Here the IRCv2 per-state decoder table keyed by the climate.md §IRoomControllerV2 wire names, the test's vector-id-to-handler table and its Loxone-type-to-class table. Shape pass. Added for src/aioloxone/controls/climate.py (_IRC_V2_DECODERS) and tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_lighting_structure.py and test_structure_mapping.py."
-
-[[allow]]
-id = "daytimer-schedule-from-table-entry"
-pass = "exact"
-tokens = "cls ( default_value = table_entry . default_value , entries = tuple ( table_entry . timers ) , needs_activation = needs_activation , )"
-shape = "cls ( default_value = table_entry . default_value , entries = tuple ( table_entry . timers ) , needs_activation = needs_activation , )"
-reason = "DaytimerSchedule.from_table_entry: the pinned DaytimerSchedule fields (docs/provenance/interface/aioloxone/controls/daytimer.pyi) filled from the pinned protocol DaytimerTableEntry (protocol/tables.pyi), timers -> entries as daytimer.md §Where the entries live and the existing daytimer-event-field-map state. Exact pass. Added for src/aioloxone/controls/daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
-
-[[allow]]
-id = "daytimer-schedule-from-event"
-pass = "exact"
-tokens = "cls ( default_value = event . default_value , entries = tuple ( event . entries ) , needs_activation = needs_activation , )"
-shape = "cls ( default_value = event . default_value , entries = tuple ( event . entries ) , needs_activation = needs_activation , )"
-reason = "DaytimerSchedule.from_event: the same pinned fields filled from the pinned contract DaytimerEvent (contract.pyi), field for field. Exact pass. Added for src/aioloxone/controls/daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
-
-[[allow]]
-id = "daytimer-active-entry-first-cover"
-snippet = '''
-minute = moment.hour * 60 + moment.minute
-for entry in self.entries_for(moment.date(), extra_modes=extra_modes):
-    if entry_covers_minute(entry, minute):
-        return entry
-return None
-'''
-reason = "daytimer.md's active_entry row ('the first entry covering that moment') composed of nothing but pinned names (entries_for, entry_covers_minute, the extra_modes keyword; docs/provenance/interface/aioloxone/controls/daytimer.pyi), the moment taken to the minutes-since-local-midnight base daytimer.md §Window bounds and README §Timestamp bases fix. Both passes. Added for src/aioloxone/controls/daytimer.py (DaytimerSchedule.active_entry, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
-
-[[allow]]
-id = "blank-text-guard-then-accumulator"
-pass = "shape"
-tokens = "if not N ( N , N ) or not N . N ( ) : return ( ) N : N [ N ] = [ ]"
-shape = "if not N ( N , N ) or not N . N ( ) : return ( ) N : N [ N ] = [ ]"
-reason = "A state-text parser's opening: a value that is not text, or blank text, yields the empty result (daytimer.md §The modeList state text: never crash on a state text), then an empty list accumulates the records. Shape pass. Added for src/aioloxone/controls/daytimer.py (parse_daytimer_mode_list, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin intercom.py."
-
-[[allow]]
-id = "test-climate-public-names-import"
-pass = "exact"
-tokens = "ac_action , ac_climate_mode , active_state_from_raw , capability_modes , format_temperature , named_mode_id , named_mode_name , override_command , override_reason , packed_custom_temperature , parse_named_modes , parse_override_entries , schedule_preset_commands , set_temperature_plan , step_temperature_command , temperature_unit , unpack_custom_temperature , ventilation_modes , ventilation_presets , )"
-shape = "ac_action , ac_climate_mode , active_state_from_raw , capability_modes , format_temperature , named_mode_id , named_mode_name , override_command , override_reason , packed_custom_temperature , parse_named_modes , parse_override_entries , schedule_preset_commands , set_temperature_plan , step_temperature_command , temperature_unit , unpack_custom_temperature , ventilation_modes , ventilation_presets , )"
-reason = "Public function names of docs/provenance/interface/aioloxone/controls/climate.pyi in ruff's isort order: a test importing the module under test. Exact pass. Added for tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084)."
-
-[[allow]]
-id = "test-daytimer-public-names-import"
-pass = "exact"
-tokens = "DayMode , Daytimer , DaytimerDetails , DaytimerMode , DaytimerSchedule , DaytimerStates , IRCDaytimer , IRCV2Daytimer , PoolDaytimer , daytimer_mode_for_date , default_value_command , entry_covers_minute , irc_v2_entry_temperature , parse_daytimer_mode_list , pulse_command , start_override_command , stop_override_command , )"
-shape = "DayMode , Daytimer , DaytimerDetails , DaytimerMode , DaytimerSchedule , DaytimerStates , IRCDaytimer , IRCV2Daytimer , PoolDaytimer , daytimer_mode_for_date , default_value_command , entry_covers_minute , irc_v2_entry_temperature , parse_daytimer_mode_list , pulse_command , start_override_command , stop_override_command , )"
-reason = "Public names of docs/provenance/interface/aioloxone/controls/daytimer.pyi in ruff's isort order: a test importing the module under test. Exact pass. Added for tests/controls/test_daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084)."
-
-[[allow]]
-id = "test-daytimer-entry-passthrough"
-snippet = '''return DaytimerEntry(mode=mode, from_minutes=from_minutes, to_minutes=to_minutes, need_activate=need_activate, value=value,)'''
-reason = "A test helper building the pinned contract DaytimerEntry (docs/provenance/interface/aioloxone/contract.pyi), each keyword passed through from the parameter of the same name in field order. Both passes. Added for tests/controls/test_daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_daytimer.py and protocol/tables.py."
-
-[[allow]]
-id = "test-climate-us-details-fixture-asserts"
-pass = "exact"
-tokens = "assert details . capabilities == 3 assert details . type == 1 assert details . ctype == 2"
-shape = "assert details . capabilities == 3 assert details . type == 1 assert details . ctype == 2"
-reason = "The first three pinned ClimateControllerUSDetails fields (capabilities, type, ctype in docs/provenance/interface/aioloxone/controls/climate.pyi order) asserted against the values the Clean fixture tests/fixtures/controls/A.11.json gives its 'A11 HVAC Controller' block. Fixture data. Exact pass. Added for tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py."
-
-[[allow]]
-id = "test-field-equals-number-run"
-pass = "shape"
-tokens = "assert N . N == # assert N . N == # assert N . N == #"
-shape = "assert N . N == # assert N . N == # assert N . N == #"
-reason = "Three consecutive asserts that a record field equals a number: a fixture or vector value checked field by field. The field twin of test-command-word-assertion-run. Shape pass. Added for tests/controls/test_climate.py (typed_details of the A.11.json blocks, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py and test_tables.py."
-
-[[allow]]
-id = "test-command-one-argument-assertion-run"
-pass = "shape"
-tokens = "assert N . N ( # ) == S assert N . N ( # ) == S"
-shape = "assert N . N ( # ) == S assert N . N ( # ) == S"
-reason = "Consecutive asserts that a one-argument command builder returns its documented action segment (`assert block.command_mode(0) == 'setMode/0'`): one line per row of a family command table. The one-argument twin of test-command-word-assertion-run. Shape pass. Added for tests/controls/test_climate.py (the climate.md command tables, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py and test_shading.py."
-
-[[allow]]
-id = "test-state-role-key-pairs"
-pass = "shape"
-tokens = "( N . N , S ) , ( N . N , S ) , ( N . N , S ) ,"
-shape = "( N . N , S ) , ( N . N , S ) , ( N . N , S ) ,"
-reason = "Rows pairing a typed-states field with its wire state name, iterated to check every documented role: the pinned field names against the family spec's state table. Data only. Shape pass. Added for tests/controls/test_climate.py, test_daytimer.py and test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py."
-
-[[allow]]
-id = "test-named-mode-rows"
-pass = "shape"
-tokens = "N ( N = # , N = S ) , N ( N = # , N = S ) , N ( N = # , N = S ) ,"
-shape = "N ( N = # , N = S ) , N ( N = # , N = S ) , N ( N = # , N = S ) ,"
-reason = "Three or more pinned NamedMode(id=..., name=...) records (docs/provenance/interface/aioloxone/controls/climate.pyi) written out as the expected value of a block's own {name, id} list read from the Clean fixture A.11.json. Fixture data. Shape pass. Added for tests/controls/test_climate.py and test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_inputs.py and test_lighting_structure.py."
-
-[[allow]]
-id = "test-ventilation-fixture-modes"
-snippet = '''
-NamedMode(id=0, name="Exhaust air"),
-NamedMode(id=1, name="Supply air"),
-NamedMode(id=2, name="Heat Exchanger Activated"),
-NamedMode(id=3, name="Heat exchanger deactivated"),
-'''
-reason = "The 'A11 Ventilation' block's details.modes of the Clean fixture tests/fixtures/controls/A.11.json, in fixture order, as pinned NamedMode records (docs/provenance/interface/aioloxone/controls/climate.pyi). Fixture data. Both passes. Added for tests/controls/test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_ventilation.py."
-
-[[allow]]
-id = "test-ventilation-fixture-eco-profile"
-snippet = '''
-assert [preset.name for preset in presets] == ["Eco", "Comfort", "Fall asleep", "Broken profile"]
-eco = presets[0]
-assert eco.interval_seconds == 3600
-assert eco.speed_percent == 30
-assert eco.speed_changeable is True
-assert eco.mode_ids == (0, 1)
-assert eco.default_mode == 1
-assert eco.use_case == "A11 eco use case"
-'''
-reason = "The Clean fixture A.11.json's timerProfiles names in fixture order, then its first profile asserted field by field in the pinned VentilationPreset order (docs/provenance/interface/aioloxone/controls/climate.pyi). Fixture data. Both passes. Added for tests/controls/test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_ventilation.py."
-
-# --- R.3 lane `controls-lighting` (patch 40): windows the R.3 controls-lighting review
-# judged FORCED (docs/spec/controls/{README,lighting,inputs}.md, the
-# controls-lighting-inputs vectors, docs/provenance/interface/aioloxone/controls/
-# {_shared,inputs,lighting}.pyi, Loxone state and type names) or boilerplate, branch
-# wp/R.3-controls-lighting 2784344, regenerated for round 2 at 9ee87fb. The DERIVED spans
-# of round 1 (the two Radio details.outputs loops and updown_hold_command in inputs.py,
-# parse_mood_list and CentralLightController.typed_details in lighting.py) were rebuilt
-# by the lane and are not excused here. Every entry is necessary: dropping any one
-# re-flags or adds hits to a lane file. ---
-
-[[allow]]
-id = "controls-raw-number-bool-and-missing-first"
-pass = "exact"
-tokens = "if isinstance ( value , bool ) or value is None : return None if isinstance ( value , int | float ) :"
-shape = "if isinstance ( value , bool ) or value is None : return None if isinstance ( value , int | float ) :"
-reason = "The opening of the pinned raw_number(value: object) -> float | None (docs/provenance/interface/aioloxone/controls/_shared.pyi): a bool is not a number and a missing value is no information (docs/spec/controls/README.md §Value reading rules 1-3), and the bool test must come before the int test because bool is an int in Python. Exact pass. Added for src/aioloxone/controls/_shared.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin _shared.py."
-
-[[allow]]
-id = "controls-digital-reader-bool-then-shared-number"
-pass = "exact"
-tokens = "if isinstance ( value , bool ) : return value number = raw_number ( value ) if number is not None :"
-shape = "if isinstance ( value , bool ) : return value number = raw_number ( value ) if number is not None :"
-reason = "The first two rows of the digital decode table (docs/spec/controls/inputs.md §Digital on/off): a bool is itself, then a number or numeric string decodes by the number rule through the pinned shared reader raw_number (_shared.pyi). The rule applied to the number (> 0) and the word set differ from the pin. Exact pass. Added for src/aioloxone/controls/_shared.py raw_bool (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin _shared.py."
-
-[[allow]]
 id = "text-input-escape-table"
 pass = "exact"
 tokens = '( ( "%" , "%25" ) , ( "/" , "%2F" ) , ( "?" , "%3F" ) , ( "#" , "%23" ) , )'
 shape = '( ( "%" , "%25" ) , ( "/" , "%2F" ) , ( "?" , "%3F" ) , ( "#" , "%23" ) , )'
 reason = "The TextInput escape set of docs/spec/controls/inputs.md §TextInput, exactly %, /, ?, # with % first, each paired with its RFC 3986 percent-encoding (vector ctl-in-008). Data only. Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin protocol/commands.py."
-
-[[allow]]
-id = "controls-whole-number-reader-on-raw-number"
-pass = "exact"
-tokens = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
-shape = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
-reason = "The integral reader of climate-integral-code-reader written over the pinned shared reader raw_number (_shared.pyi): an id, index or kelvin value is a whole number, and a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Exact pass. Added for src/aioloxone/controls/_shared.py whole_number (R.3 lane controls-lighting; round 2 at 9ee87fb folded the inputs.py and lighting.py copies into it), which hit the pin inputs.py."
-
-[[allow]]
-id = "text-state-decode-two-states"
-pass = "exact"
-tokens = 'if state_name == "textAndIcon" : return raw if isinstance ( raw , str ) else None if state_name == "iconAndColor" : return text_state_icon_and_color ( raw )'
-shape = 'if state_name == "textAndIcon" : return raw if isinstance ( raw , str ) else None if state_name == "iconAndColor" : return text_state_icon_and_color ( raw )'
-reason = "TextState.decode as the docs/spec/controls/inputs.md §InfoOnly… table row states it: textAndIcon is text (the stock optional-text reader of structure-optional-text-reader), iconAndColor goes through the pinned helper text_state_icon_and_color (docs/provenance/interface/aioloxone/controls/inputs.pyi). It uses the same state-name dispatch as every other decode method in the module. Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
 
 [[allow]]
 id = "inputs-types-family-order"
@@ -1125,220 +66,11 @@ shape = "Switch , TimedSwitch , Pushbutton , UpDownDigital , UpDownAnalog , Slid
 reason = "The thirteen inputs class names, pinned by docs/provenance/interface/aioloxone/controls/inputs.pyi, in the family order docs/spec/controls/inputs.md lists them: the module's TYPES tuple (README §Registration). Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
 
 [[allow]]
-id = "info-only-digital-text-pair"
-pass = "shape"
-fingerprint = 584032664977947672
-shape = "if N ( N , N ) : N = N ( N . N ( S ) ) N = N ( N . N ( S ) )"
-reason = "InfoOnlyDigital details text.on and text.off (docs/spec/controls/inputs.md §InfoOnly…, D §InfoOnlyDigital 2955-2960) read into the pinned on_text/off_text (inputs.pyi) when text is a mapping. One window. Shape pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin climate.py."
-
-[[allow]]
-id = "temp-color-pinned-fill"
-snippet = '''
-brightness = raw_number(temp_parts[0])
-kelvin = whole_number(temp_parts[1])
-if brightness is not None and kelvin is not None:
-    return TempColor(brightness=brightness, kelvin=kelvin)
-'''
-reason = "The temp(brightness,kelvin) state of docs/spec/controls/lighting.md §ColorPickerV2: both components read, an unreadable one is no information, and the result fills the pinned TempColor(brightness, kelvin) (docs/provenance/interface/aioloxone/controls/lighting.pyi) with locals named after its fields. Both passes. Added for src/aioloxone/controls/lighting.py parse_color (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344; the kelvin reader is the shared whole_number since round 2 at 9ee87fb), which hit the pin lighting.py."
-
-[[allow]]
-id = "plan-turn-on-current-keeps-coordinates"
-pass = "exact"
-tokens = "if isinstance ( current , HsvColor ) : return hsv_command ( current . hue , current . saturation , level ) if isinstance ( current , TempColor ) :"
-shape = "if isinstance ( current , HsvColor ) : return hsv_command ( current . hue , current . saturation , level ) if isinstance ( current , TempColor ) :"
-reason = "docs/spec/controls/lighting.md §Turn-on planning, third step: the current colour keeps its coordinate system, so an hsv(...) state is re-sent through the pinned hsv_command(hue, saturation, value) with the planned brightness as value, and a temp(...) state goes to temp_command. Names pinned by lighting.pyi (plan_turn_on's current, HsvColor fields). Exact pass. Added for src/aioloxone/controls/lighting.py plan_turn_on (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
-
-[[allow]]
-id = "plan-turn-on-current-keeps-coordinates-shape"
-pass = "shape"
-fingerprint = 2385194338712111393
-shape = "( N , N ) : return N ( N . N , N . N , N ) if N ( N , N ) : return N ("
-reason = "The shape window of plan-turn-on-current-keeps-coordinates (same lines, same reason). One window. Shape pass. Added for src/aioloxone/controls/lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
-
-[[allow]]
-id = "color-brightness-component"
-pass = "exact"
-tokens = "color = parse_color ( raw ) if isinstance ( color , HsvColor ) : return color . value if isinstance ( color , TempColor ) : return color . brightness"
-shape = "color = parse_color ( raw ) if isinstance ( color , HsvColor ) : return color . value if isinstance ( color , TempColor ) : return color . brightness"
-reason = "The brightness component of a ColorPickerV2 circuit level (docs/spec/controls/lighting.md §LightControllerV2 sub-controls: ColorPickerV2 circuits pass their value through): v of an hsv(...) reading, brightness of a temp(...) reading, through the pinned parse_color and the pinned HsvColor/TempColor fields (lighting.pyi). Exact pass. Added for src/aioloxone/controls/lighting.py _color_level (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
-
-[[allow]]
-id = "color-brightness-component-shape"
-pass = "shape"
-fingerprint = 681700131117693099
-shape = "N = N ( N ) if N ( N , N ) : return N . N if N ( N , N ) : return N . N"
-reason = "The shape window of color-brightness-component (same lines, same reason). One window. Shape pass. Added for src/aioloxone/controls/lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
-
-[[allow]]
-id = "lcv2-on-state-levels-then-master"
-pass = "shape"
-fingerprint = 729169155331340622
-shape = "in N if N is not None ] if N : return N ( N > # for N in N ) if N is not None : return N"
-reason = "Steps 2-4 of the on-state decision order in docs/spec/controls/lighting.md §On-state: any known circuit level above 0 is on, all known levels 0 is off, then the master level by the same rule, then no information; over the pinned lcv2_is_on parameters circuit_levels and master_position (lighting.pyi). One window. Shape pass. Added for src/aioloxone/controls/lighting.py lcv2_is_on (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
-
-[[allow]]
-id = "test-digital-decode-table"
-snippet = '''
-[
-    (True, True),
-    (False, False),
-    (1, True),
-    (0, False),
-    (-1, False),
-    (0.5, True),
-    ("1", True),
-    ("0", False),
-    ("0.0", False),
-    ("ON", True),
-    (" off ", False),
-    ("", None),
-    ("junk", None),
-    (None, None),
-    ([], None),
-    ({}, None),
-]
-'''
-reason = "The docs/spec/controls/inputs.md §Digital on/off table as parametrize rows, in the table's order: bools as-is, number > 0 on and <= 0 off (-1 included), numeric strings by the number rule (\"0\" off), the words on/off any case trimmed, and blank, junk, None and containers as no information. Spec data. Both passes, the whole table so the shape pass masks only this table. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
-
-[[allow]]
-id = "test-rocker-command-words"
-snippet = '''
-assert updown_pulse_command(UpDownDirection.UP) == "PulseUp"
-assert updown_pulse_command(UpDownDirection.DOWN) == "PulseDown"
-assert updown_hold_command(UpDownDirection.UP) == "UpOn"
-assert updown_hold_command(UpDownDirection.UP, active=False) == "UpOff"
-assert updown_hold_command(UpDownDirection.DOWN) == "DownOn"
-assert updown_hold_command(UpDownDirection.DOWN, active=False) == "DownOff"
-'''
-reason = "The six documented UpDownDigital words (docs/spec/controls/inputs.md §UpDownDigital, D §UpDown digital 5828-5848) asserted through the two pinned builders updown_pulse_command / updown_hold_command(direction, *, active) (inputs.pyi), one assert per word. Both passes. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
-
-[[allow]]
-id = "test-digital-kind-table"
-snippet = '''
-[
-    ({"text": {"on": "Open", "off": "Closed"}}, None, DigitalKind.OPENING),
-    ({"text": {"on": "Door open", "off": "Door closed"}}, None, DigitalKind.DOOR),
-    ({"text": {"on": "Window open", "off": "Window closed"}}, None, DigitalKind.WINDOW),
-    ({"text": {"on": "Motion", "off": "No motion"}}, None, DigitalKind.MOTION),
-    ({"text": {"on": "Smoke", "off": "No smoke"}}, None, DigitalKind.SMOKE),
-    ({}, "Windows", DigitalKind.WINDOW),
-    ({}, "Motion detection", DigitalKind.MOTION),
-    ({"text": {"on": "Open", "off": "Closed"}}, "Garage door", DigitalKind.OPENING),
-    ({"text": {"on": "Door open", "off": "Door closed"}}, "Windows", DigitalKind.DOOR),
-    ({}, "something else", None),
-    ({}, None, None),
-]
-'''
-reason = "The InfoOnlyDigital kind table of docs/spec/controls/inputs.md §InfoOnly… ('Open/Closed' -> opening, 'Door', 'Window', ...; unknown -> no kind, LC-A.9-6) as a parametrize over the pinned infer_digital_kind(details, category) and DigitalKind members (inputs.pyi): details.text on/off pairs and category names. Spec data. Both passes, the whole table so the shape pass masks only this table. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
-
-[[allow]]
-id = "test-lighting-public-names-import"
-pass = "exact"
-tokens = "from aioloxone . controls . lighting import ( ALL_ON_MOOD_ID , CIRCUIT_LEVEL_STATES , DEFAULT_MAX_KELVIN , DEFAULT_MIN_KELVIN , DEFAULT_TURN_ON_KELVIN , OFF_MOOD_IDS , HsvColor , Mood , TempColor , color_temp_range , hsv_command , lcv2_circuit_level , lcv2_is_on , lcv2_mood_id , lcv2_mood_is_off , lcv2_plain_turn_on_command , parse_color , parse_mood_list , percent_to_position , plan_temp_turn_on , plan_turn_on , position_to_percent , temp_command , )"
-shape = "from aioloxone . controls . lighting import ( ALL_ON_MOOD_ID , CIRCUIT_LEVEL_STATES , DEFAULT_MAX_KELVIN , DEFAULT_MIN_KELVIN , DEFAULT_TURN_ON_KELVIN , OFF_MOOD_IDS , HsvColor , Mood , TempColor , color_temp_range , hsv_command , lcv2_circuit_level , lcv2_is_on , lcv2_mood_id , lcv2_mood_is_off , lcv2_plain_turn_on_command , parse_color , parse_mood_list , percent_to_position , plan_temp_turn_on , plan_turn_on , position_to_percent , temp_command , )"
-reason = "An import of public names pinned by docs/provenance/interface/aioloxone/controls/lighting.pyi, in isort order. Exact pass. Added for tests/controls/test_lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_lighting.py."
-
-[[allow]]
 id = "test-lighting-registered-type-map"
 pass = "exact"
 tokens = '{ "LightControllerV2" : LightControllerV2 , "Dimmer" : Dimmer , "EIBDimmer" : EIBDimmer , "ColorPickerV2" : ColorPickerV2 , "LightsceneRGB" : LightsceneRGB , "CentralLightController" : CentralLightController ,'
 shape = '{ "LightControllerV2" : LightControllerV2 , "Dimmer" : Dimmer , "EIBDimmer" : EIBDimmer , "ColorPickerV2" : ColorPickerV2 , "LightsceneRGB" : LightsceneRGB , "CentralLightController" : CentralLightController ,'
 reason = "The six lighting wire type names of docs/spec/controls/lighting.md (Families, in that order), each mapped to the pinned class of the same name (lighting.pyi): the registration table the test checks against the shared registry. Data only. Exact pass. Added for tests/controls/test_lighting_structure.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_lighting_structure.py."
-
-[[allow]]
-id = "test-lcv2-state-fields-published-run-a"
-pass = "shape"
-fingerprint = 7860455417234748770
-shape = "is not None assert N . N is not None assert N . N is not None assert N . N is not None assert N . N is not"
-reason = "Consecutive asserts that each typed-states field of LightControllerV2 is published (active_moods, mood_list, favorite_moods, additional_moods, circuit_names, daylight_config, presence: the pinned LightControllerV2States fields of lighting.pyi, one per row of docs/spec/controls/lighting.md §States and details). One window. Shape pass. Added for tests/controls/test_lighting_classes.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_ventilation.py."
-
-[[allow]]
-id = "test-lcv2-state-fields-published-run-b"
-pass = "shape"
-fingerprint = 3377291530807446561
-shape = "not None assert N . N is not None assert N . N is not None assert N . N is not None assert N . N is not None"
-reason = "The second window of test-lcv2-state-fields-published-run-a (same run, same reason). One window. Shape pass. Added for tests/controls/test_lighting_classes.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_ventilation.py."
-
-# --- WP-A.6 `transport` (patch 41): windows the WP-A.6 review judged FORCED (docs/spec/
-# transport.md §2.6, §3.6, §9.2; aiohttp's routing API; Python's override rule against the
-# pre-R.3 kit the SpecFake bridge subclasses) or boilerplate, branch
-# wp/A.6-transport-and-bootstrap 2514cb8 plus its uncommitted deliverables. The pre-R.3
-# transport at 7de6aed was a docstring-only package, so no window echoes a transport body;
-# every hit is against an unrelated module's generic shape. Every entry is necessary:
-# dropping any one re-flags a WP-A.6 file; FORCED windows left as sub-threshold hits
-# (cloud.py's regex constants and is_ip_address, http.py's import run and ApiKeyInfo
-# head) are not excused. ---
-
-[[allow]]
-id = "string-list-assignment"
-pass = "shape"
-tokens = "N = [ S , S , S , S , S , S , S , S ,"
-shape = "N = [ S , S , S , S , S , S , S , S ,"
-reason = "The opening of a list of eight or more string literals bound to one name: in practice a module's __all__. Names only, no logic; the string twin of long-name-list, anchored on `N = [` so a call's string arguments are not excused. Added for src/aioloxone/transport/{__init__,cloud,rules,tuning}.py (WP-A.6), whose __all__ lists hit the pin contract.py, climate.py and auth.py."
-
-[[allow]]
-id = "clouddns-flag-bool-before-number"
-pass = "exact"
-tokens = "isinstance ( value , bool ) : return value if isinstance ( value , int | float ) : return"
-shape = "isinstance ( value , bool ) : return value if isinstance ( value , int | float ) : return"
-reason = "The opening of the CloudDNS PortOpen/PortOpenHTTPS flag reader (docs/spec/transport.md §2.6: a flag, never a port number, D v16 p. 12): a bool is itself, and the bool test must precede the number test because bool is an int in Python. The number rule (!= 0) and the string words differ from the pin. Exact pass. Added for src/aioloxone/transport/cloud.py _flag (WP-A.6), which hit the pin controls/inputs.py."
-
-[[allow]]
-id = "masked-field-repr-fstring"
-pass = "shape"
-tokens = "S { N . N ! N } S S S S { N . N ! N } S { N . N ! N } S S"
-shape = "S { N . N ! N } S S S S { N . N ! N } S { N . N ! N } S S"
-reason = "The tail of a dataclass __repr__ that prints one field masked and the rest as name=value!r: ApiKeyInfo hides its serial, personal data under docs/spec/transport.md §9.2 (the same convention as tokendata-masked-repr). Shape pass. Added for src/aioloxone/transport/http.py (WP-A.6), which hit the pin contract.py and controls/intercom.py."
-
-[[allow]]
-id = "aiohttp-three-get-routes"
-pass = "shape"
-tokens = "N . N . N ( S , N . N ) N . N . N ( S , N . N ) N . N . N ( S , N . N )"
-shape = "N . N . N ( S , N . N ) N . N . N ( S , N . N ) N . N . N ( S , N . N )"
-reason = "Three `app.router.add_get(\"/path\", self._handler)` lines: aiohttp's routing API, the paths being the Remote Connect and CloudDNS URLs of docs/spec/transport.md §2.6 served by a loopback stand-in. Shape pass. Added for tests/transport/test_cloud.py (WP-A.6), which hit the pin testing/server.py."
-
-[[allow]]
-id = "parametrize-number-string-rows"
-pass = "shape"
-tokens = "( # , S ) , ( # , S ) , ( # , S ) , ( # , S ) ,"
-shape = "( # , S ) , ( # , S ) , ( # , S ) , ( # , S ) ,"
-reason = "Rows of a pytest.mark.parametrize table of (number, string) pairs: here the HTTP status -> error class rows of docs/spec/transport.md §3.6. Test data; the number twin of parametrize-string-pair-rows. Shape pass. Added for tests/transport/test_http.py (WP-A.6), which hit the pin tests/controls/test_climate.py."
-
-[[allow]]
-id = "weather-entry-minimal-fixture"
-pass = "exact"
-tokens = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
-shape = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
-reason = "The minimal WeatherTableEntry a test feeds the encoder: the pinned fields last_update and forecasts (protocol interface snapshot), the first day of the year and no forecast. Fixture data. Exact pass. Added for tests/transport/test_session_edges.py (WP-A.6), which hit the pin tests/controls/test_weather.py."
-
-# --- R.3 lane `testing` (patch 42): windows the R.3 testing review judged FORCED, branch
-# wp/R.3-testing c570da1. The lane rebuilt the kit whose pre-R.3 bodies are the pin
-# (src/aioloxone/testing/*, tests/testing/*), so its hits are against its own module's
-# earlier build: each entry below is a pinned dataclass filled in its pinned field order,
-# a wire layout the spec fixes, a pinned signature restated, or an aiohttp/asyncio/pytest
-# idiom with no second spelling. Every entry is necessary: dropping any one re-flags a
-# lane file. Sub-threshold FORCED hits (server.py's typed empty-container run, the
-# _SOCKET_FAULTS member list, _require_port, test_secured_commands.py 36-40) are not
-# excused. ---
-
-[[allow]]
-id = "weather-entry-wire-order-pack"
-snippet = """
-_WEATHER_ENTRY.pack(
-    forecast.timestamp_raw,
-    forecast.weather_type,
-    forecast.wind_direction,
-    forecast.solar_radiation,
-    forecast.relative_humidity,
-    forecast.temperature,
-    forecast.perceived_temperature,
-    forecast.dew_point,
-    forecast.precipitation,
-    forecast.wind_speed,
-    forecast.barometric_pressure,
-)
-"""
-reason = "The 68-byte weather-table entry of docs/spec/protocol.md §5.4 packed field by field: the eleven wire fields in the document's order (five int32s, six float64s), each read from the pinned contract WeatherEntry whose fields carry the same names in the same order. Data; the encoder around it (generator over entries, separate head pack) is the lane's own. Both passes; the shape form is the 49-token call with exactly eleven dotted arguments. Added for src/aioloxone/testing/encoding.py encode_weather_table (R.3 testing), which hit the pin testing/encoding.py."
 
 [[allow]]
 id = "kit-close-fault-code-map"
@@ -1347,110 +79,264 @@ tokens = "Fault . CLOSE_4003 : 4003 , Fault . CLOSE_4004 : 4004 , Fault . CLOSE_
 shape = "Fault . CLOSE_4003 : 4003 , Fault . CLOSE_4004 : 4004 , Fault . CLOSE_4005 : 4005 , Fault . CLOSE_4006 : 4006 , Fault . CLOSE_4007 : 4007 , Fault . CLOSE_4008 : 4008 ,"
 reason = "The close faults of docs/spec/testing.md §4.2 mapped to the close code each one's pinned member name spells (CLOSE_4003 -> 4003 ... CLOSE_4008 -> 4008; auth.md §8.1, transport.md §7.4). Data. Exact pass. Added for src/aioloxone/testing/server.py _CLOSE_CODES (R.3 testing), which hit the pin testing/server.py."
 
+#
+# Part 2 — import/re-export boilerplate — and part 3 — universal language
+# idioms (P.1c, narrowed in P.1d, owner ruling P.1f). Part 2 entries (import-header-* /
+# reexport-header-*) each mask the contiguous import/`__all__` header of the
+# file named in the reason. Part 3 entries (idiom-*) each mask one narrow
+# shape, and the reason names every file it fires in. The owner allowed
+# exactly two idioms on 2026-12-06: a run of exception classes with only a
+# docstring, and a five-row dict literal of attribute reads. Every token
+# sequence below was dumped from THIS repository's own masked token stream
+# (similarity.py --show-shapes), never from a reference file.
 [[allow]]
-id = "kit-resolved-users-rule"
-pass = "exact"
-tokens = "if self . users is not None : return dict ( self . users ) return { self . username : UserAccount ( password = self . credential ) }"
-shape = "if self . users is not None : return dict ( self . users ) return { self . username : UserAccount ( password = self . credential ) }"
-reason = "The body of the pinned FakeMiniserverConfig.resolved_users: the configured users when given, else the one account built from the pinned username/credential fields into the pinned UserAccount(password=...) (docs/spec/testing.md §3 `users` row). Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-states-and-users-from-config"
-pass = "exact"
-tokens = "self . states : dict [ str , float | str ] = self . config . resolved_states ( ) self . _users = self . config . resolved_users ( )"
-shape = "self . states : dict [ str , float | str ] = self . config . resolved_states ( ) self . _users = self . config . resolved_users ( )"
-reason = "FakeMiniserver.__init__ binding the pinned public attribute `states` (with its pinned annotation) and the users from the two pinned FakeMiniserverConfig resolvers, each called once. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-sent-command-record"
-pass = "exact"
-tokens = "SentCommand ( command = command , route = route , args = args , encrypted = encrypted , secured = secured , authenticated = conn . authenticated , user = conn . user , transport = transport , monotonic = time . monotonic ( ) ,"
-shape = "SentCommand ( command = command , route = route , args = args , encrypted = encrypted , secured = secured , authenticated = conn . authenticated , user = conn . user , transport = transport , monotonic = time . monotonic ( ) ,"
-reason = "One SentCommand record of docs/spec/testing.md §5.1, built by keyword in the pinned kw_only dataclass's field order (command, route, args, encrypted, secured, authenticated, user, transport, monotonic), each local named as its field. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-key-exchange-session-key"
-pass = "exact"
-tokens = "SessionKey ( key = bytes . fromhex ( key_hex ) , iv = bytes . fromhex ( iv_hex ) )"
-shape = "SessionKey ( key = bytes . fromhex ( key_hex ) , iv = bytes . fromhex ( iv_hex ) )"
-reason = "The session key the fake holds after the key exchange: the hex halves of the RSA-decrypted \"{key}:{iv}\" (docs/spec/auth.md §2.1) into the pinned SessionKey(key=, iv=). Exact pass. Added for src/aioloxone/testing/server.py _key_exchange (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-factory-create-body"
-snippet = """
-fake = FakeMiniserver.from_corpus(corpus) if corpus is not None else FakeMiniserver(config)
-await fake.start()
-self._fakes.append(fake)
-return fake
-"""
-reason = "The body of the pinned FakeMiniserverFactory.create after the both-given refusal: build from the corpus entry through the pinned from_corpus or from the config through the pinned constructor (docs/spec/testing.md §6.1), start it, keep it for teardown (§7.1: every fake stopped), return it. Both passes; the shape form is 34 tokens and needs the start/append/return tail. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-factory-call-alias-signature"
-pass = "exact"
-tokens = "async def __call__ ( self , config : FakeMiniserverConfig | None = None , * , corpus : str | Path | None = None , ) -> FakeMiniserver :"
-shape = "async def __call__ ( self , config : FakeMiniserverConfig | None = None , * , corpus : str | Path | None = None , ) -> FakeMiniserver :"
-reason = "FakeMiniserverFactory.__call__, the call style of the pinned create(): it restates create's pinned parameter list, which the interface mask hides on create itself but not on an alias. Anchored on `__call__`. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-run-fake-miniserver-body"
-pass = "exact"
-tokens = "fake = FakeMiniserver ( config ) await fake . start ( host = host , port = port ) try : yield fake finally : await fake . stop ( )"
-shape = "fake = FakeMiniserver ( config ) await fake . start ( host = host , port = port ) try : yield fake finally : await fake . stop ( )"
-reason = "The body of the pinned asynccontextmanager run_fake_miniserver(config, *, host, port): build, start on the given host/port, yield, stop in finally (docs/spec/testing.md §1.4). The stock contextlib form over pinned names. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
-
-[[allow]]
-id = "aiohttp-build-app-head"
-pass = "exact"
-tokens = "def build_app ( self ) -> web . Application : app = web . Application ( ) app . router"
-shape = "def build_app ( self ) -> web . Application : app = web . Application ( ) app . router"
-reason = "The pinned FakeMiniserver.build_app signature followed by aiohttp's only way to make an application and reach its router. The reference scan applies no interface mask, so the pinned head counts there. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit reference pyloxone_api/__main__.py."
-
-[[allow]]
-id = "aiohttp-client-session-fixture"
-pass = "exact"
-tokens = "async def client_session ( ) -> AsyncIterator [ aiohttp . ClientSession ] : async with aiohttp . ClientSession ( ) as session : yield session"
-shape = "async def client_session ( ) -> AsyncIterator [ aiohttp . ClientSession ] : async with aiohttp . ClientSession ( ) as session : yield session"
-reason = "A test fixture that opens one aiohttp.ClientSession and yields it, named after run_harness's pinned client_session parameter (docs/spec/testing.md §8.4; AGENTS.md rule 5's injected session). Exact pass. Added for tests/testing/conftest.py (R.3 testing), which hit the pin tests/testing/conftest.py."
-
-[[allow]]
-id = "task-count-baseline"
-pass = "exact"
-tokens = "baseline = len ( asyncio . all_tasks ( ) )"
-shape = "baseline = len ( asyncio . all_tasks ( ) )"
-reason = "The cleanup test's task baseline of docs/spec/testing.md §1.4 (\"the task count returns to baseline\"): the stdlib count of live tasks, bound to the spec's word. Exact pass. Added for tests/testing/test_cleanup.py (R.3 testing), which hit the pin tests/testing/test_cleanup.py."
-
-[[allow]]
-id = "test-kit-encoding-import"
-pass = "exact"
-tokens = "from aioloxone . testing . encoding import ( encode_daytimer_table , encode_header , encode_text_table , encode_value_table , encode_weather_table , uuid_to_bytes_le , )"
-shape = "from aioloxone . testing . encoding import ( encode_daytimer_table , encode_header , encode_text_table , encode_value_table , encode_weather_table , uuid_to_bytes_le , )"
-reason = "The import of the six public names of aioloxone.testing.encoding (interface snapshot) in isort order. Names only. Exact pass. Added for tests/testing/test_encoding.py (R.3 testing), which hit the pin tests/testing/test_encoding.py."
-
-[[allow]]
-id = "ack-then-state-readback-asserts"
+id = "reexport-header-src-aioloxone"
 pass = "shape"
-tokens = "assert ( N . N , N . N ) == ( # , S ) assert N . N . N [ N ] == #"
-shape = "assert ( N . N , N . N ) == ( # , S ) assert N . N . N [ N ] == #"
-reason = "The read-back pair docs/spec/testing.md §5.2/§5.3 prescribe: assert the reply's (code, value) and then the state in fake.states, never the ack alone. Shape pass. Added for tests/testing/test_secured_commands.py (R.3 testing; the LC-A.5-1 item 6 test: Code 200 \"0\" and the state unchanged), which hit the pin tests/testing/test_state_and_echo.py."
+tokens = "from N . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S ,"
+shape = "from N . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S ,"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/__init__.py (lines 21-117): an import list states which public names a module uses; it carries no logic."
 
 [[allow]]
-id = "last-sent-secured-record-asserts"
+id = "import-header-framing"
 pass = "shape"
-tokens = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
-shape = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
-reason = "The last SentCommand read back and three of its docs/spec/testing.md §5.1 fields asserted at once: a secured write is recorded on the jdev/sps/ios route (auth.md §6.2) with secured and encrypted both true. Shape pass. Added for tests/testing/test_secured_commands.py (R.3 testing), which hit the pin tests/testing/test_secured_commands.py."
+tokens = "from N . N import N from N . N import N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N . N import ( N , N , N , N , ) N = [ S , S , S , S , S , S , S , S , S , S ,"
+shape = "from N . N import N from N . N import N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N . N import ( N , N , N , N , ) N = [ S , S , S , S , S , S , S , S , S , S ,"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/protocol/framing.py (lines 32-65): an import list states which public names a module uses; it carries no logic."
 
 [[allow]]
-id = "async-context-fixture-yield"
+id = "import-header-tables"
 pass = "shape"
-tokens = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
-shape = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
-reason = "The stock pytest async fixture that opens a resource with `async with` and yields it — here the one `aiohttp.ClientSession` docs/spec/testing.md §8.6 (owner ruling 2026-11-11) requires the plugin's `client_session` fixture to open. A body of one statement has no other spelling. Added for src/aioloxone/testing/pytest_plugin.py (R.3 lane testing, round 3); the matching window was an unrelated session fixture in the pre-rewrite tests' conftest."
+tokens = "from N import N from N . N import N , N from N . N import N from N . N . N import N from N . N . N import N , N from N . N . N import N as N N = [ S , S , S , S , S , S , S , S , S , S , S , S ,"
+shape = "from N import N from N . N import N , N from N . N import N from N . N . N import N from N . N . N import N , N from N . N . N import N as N N = [ S , S , S , S , S , S , S , S , S , S , S , S ,"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/protocol/tables.py (lines 23-43): an import list states which public names a module uses; it carries no logic."
 
 [[allow]]
-id = "init-stores-its-parameters-shape"
+id = "reexport-header-aioloxone-structure"
 pass = "shape"
-tokens = "-> None : N . N = N N . N = N N . N = N"
-shape = "-> None : N . N = N N . N = N N . N = N"
-reason = "An __init__ that only stores its parameters as same-named attributes (self.client = client, self.clock = clock, ...): Python's constructor idiom, no logic. Shape pass. Added for tests/transport/conftest.py (the test helper Live), which hit unrelated reference entity constructors once deleting the test-local SpecFake shrank the file; the same four fingerprints were under the limit before."
+tokens = "from . N import N , N from . N import ( N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , ) from . N import N , N , N , N , N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import N , N , N from . N import N , N , N , N , N , N N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S ,"
+shape = "from . N import N , N from . N import ( N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , ) from . N import N , N , N , N , N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import N , N , N from . N import N , N , N , N , N , N N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S ,"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/structure/__init__.py (lines 15-102): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "reexport-header-aioloxone-testing"
+pass = "shape"
+tokens = "from N import N , N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N , N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/testing/__init__.py (lines 37-82): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-reads"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N from N import N , N import N from N . N import ( N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N . N . N import N from N . N . N import N , N , N , N from N . N import N from N . N . N import N , N from N . N . N import N"
+shape = "from N import N import N import N from N . N import N from N import N , N import N from N . N import ( N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N . N . N import N from N . N . N import N , N , N , N from N . N import N from N . N . N import N , N from N . N . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/transport/reads.py (lines 65-90): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-session"
+pass = "shape"
+tokens = "from N import N import N import N import N import N import N import N from N import N from N . N import N , N , N from N import N , N from N import N from N import N , N , N , N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import ( N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N , N , N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N , N , N , N from N . N . N import N from N . N import N , N from N . N . N import ( N , N , N , N , N , N , ) from N . N . N import N , N , N , N from N . N . N import N , N , N from N . N . N import ( N , N , N , N , N , ) from N . N . N import N , N from N . N . N import N , N , N , N , N , N"
+shape = "from N import N import N import N import N import N import N import N from N import N from N . N import N , N , N from N import N , N from N import N from N import N , N , N , N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import ( N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N , N , N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N , N , N , N from N . N . N import N from N . N import N , N from N . N . N import ( N , N , N , N , N , N , ) from N . N . N import N , N , N , N from N . N . N import N , N , N from N . N . N import ( N , N , N , N , N , ) from N . N . N import N , N from N . N . N import N , N , N , N , N , N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/transport/session.py (lines 33-137): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_climate"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N from N import N , N , N from N import N from N import N from N import N , N , N , N import N from N import N , N from N import N as N from N . N import N from N . N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N , N , N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , N , )"
+shape = "from N import N import N import N from N . N import N from N import N , N , N from N import N from N import N from N import N , N , N , N import N from N import N , N from N import N as N from N . N import N from N . N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N , N , N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_climate.py (lines 11-88): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_daytimer"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N from N import N , N from N import N , N , N from N import N from N import N , N import N from N import N , N from N import N as N from N . N import N , N from N . N import N from N . N import N as N from N . N . N import N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N from N . N . N import N from N import ( N , N , N , N , N , )"
+shape = "from N import N import N import N from N . N import N from N import N , N from N import N , N , N from N import N from N import N , N import N from N import N , N from N import N as N from N . N import N , N from N . N import N from N . N import N as N from N . N . N import N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N from N . N . N import N from N import ( N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_daytimer.py (lines 17-68): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_energy"
+pass = "shape"
+tokens = "from N import N import N from N import N , N from N import N import N from N import N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N , N from N . N . N import N from N import ( N , N , N , N , )"
+shape = "from N import N import N from N import N , N from N import N import N from N import N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N , N from N . N . N import N from N import ( N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_energy.py (lines 12-75): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_inputs"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N from N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N import ( N , N , )"
+shape = "from N import N import N import N from N . N import N from N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N import ( N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_inputs.py (lines 12-48): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_intercom"
+pass = "shape"
+tokens = "from N import N import N import N from N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N from N . N import N from N . N . N import N , N from N import ( N , N , N , N , )"
+shape = "from N import N import N import N from N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N from N . N import N from N . N . N import N , N from N import ( N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_intercom.py (lines 8-49): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_lighting"
+pass = "shape"
+tokens = "from N import N import N import N import N from N . N import N , N from N import N from N import N , N , N import N from N import N , N from N import N as N from N . N import N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N import ( N , N , )"
+shape = "from N import N import N import N import N from N . N import N , N from N import N from N import N , N , N import N from N import N , N from N import N as N from N . N import N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N import ( N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_lighting.py (lines 15-61): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_lighting_classes"
+pass = "shape"
+tokens = "from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import N from N . N . N import ( N , N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N import N"
+shape = "from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import N from N . N . N import ( N , N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_lighting_classes.py (lines 10-32): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_media"
+pass = "shape"
+tokens = "from N import N import N from N import N from N . N import N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+shape = "from N import N import N from N import N from N . N import N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_media.py (lines 12-53): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_security"
+pass = "shape"
+tokens = "from N import N import N as N import N import N from N . N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N import N from N . N import N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+shape = "from N import N import N as N import N import N from N . N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N import N from N . N import N from N . N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_security.py (lines 8-67): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_shading"
+pass = "shape"
+tokens = "from N import N import N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+shape = "from N import N import N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N import ( N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_shading.py (lines 9-72): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_system"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N from N import N , N from N import N as N from N import N import N from N import N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N from N . N . N import N , N , N from N import N , N"
+shape = "from N import N import N import N from N . N import N from N import N , N from N import N as N from N import N import N from N import N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N from N . N . N import N , N , N from N import N , N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_system.py (lines 13-56): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_ventilation"
+pass = "shape"
+tokens = "from N import N import N from N . N import N from N import N , N import N from N import N , N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N import ( N , N , N , N , N , )"
+shape = "from N import N import N from N . N import N from N import N , N import N from N import N , N from N import N as N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import N from N import ( N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/controls/test_ventilation.py (lines 15-50): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_auth"
+pass = "shape"
+tokens = "from N import N import N from N . N import N , N , N from N import N , N from N import N , N , N from N import N from N import N import N from N import N from N import N as N from N . N import N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N , N , N"
+shape = "from N import N import N from N . N import N , N , N from N import N , N from N import N , N , N from N import N from N import N import N from N import N from N import N as N from N . N import N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , ) from N . N import N , N , N , N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N from N . N . N import N , N , N , N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_auth.py (lines 37-92): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_commands"
+pass = "shape"
+tokens = "from N import N import N import N from N . N import N , N from N import N from N import N import N from N import N from N import N as N from N . N import N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N"
+shape = "from N import N import N import N from N . N import N , N from N import N from N import N import N from N import N from N import N as N from N . N import N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_commands.py (lines 17-61): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_crypto"
+pass = "shape"
+tokens = "from N import N import N import N import N as N import N import N from N . N import N , N from N import N from N import N , N , N from N import N from N import N , N from N . N import N import N from N . N . N import N from N . N . N . N import N , N from N . N . N . N import N as N from N . N . N . N import N , N , N from N import N from N import N as N from N . N import ( N , N , N , N , ) from N . N import N , N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N import N import N as N import N import N from N . N import N , N from N import N from N import N , N , N from N import N from N import N , N from N . N import N import N from N . N . N import N from N . N . N . N import N , N from N . N . N . N import N as N from N . N . N . N import N , N , N from N import N from N import N as N from N . N import ( N , N , N , N , ) from N . N import N , N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_crypto.py (lines 19-80): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_ll"
+pass = "shape"
+tokens = "from N import N import N from N . N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N import N as N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N from N . N import N from N import N from N import N , N import N from N import N from N import N as N from N . N import N from N . N import N as N from N . N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_ll.py (lines 10-38): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_tables"
+pass = "shape"
+tokens = "from N import N import N from N import N from N import N from N import N from N import N from N import N import N from N import N from N import N as N from N . N import N , N from N . N import N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N , N , N"
+shape = "from N import N import N from N import N from N import N from N import N from N import N from N import N import N from N import N from N import N as N from N . N import N , N from N . N import N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , ) from N . N . N import N , N , N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_tables.py (lines 14-46): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_timebase"
+pass = "shape"
+tokens = "from N import N import N from N import N , N , N , N from N import N from N import N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N from N import N , N , N , N from N import N from N import N import N from N import N from N import N as N from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/protocol/test_timebase.py (lines 8-33): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_gate_inputs"
+pass = "shape"
+tokens = "from N import N import N import N import N import N from N import N from N import N import N from N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N import N import N import N from N import N from N import N import N from N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/r3/test_gate_inputs.py (lines 45-75): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_contract"
+pass = "shape"
+tokens = "from N import N import N import N import N import N import N from N . N import N , N , N from N import N , N from N import N from N import N , N , N , N , N import N from N import N , N from N import N as N from N . N import N import N from N import N as N from N import N from N import N as N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N import N import N import N import N from N . N import N , N , N from N import N , N from N import N from N import N , N , N , N , N import N from N import N , N from N import N as N from N . N import N import N from N import N as N from N import N from N import N as N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/test_contract.py (lines 2-53): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_schema"
+pass = "shape"
+tokens = "from N import N import N from N import N , N from N import N from N import N import N from N import N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N from N import N , N from N import N from N import N import N from N import N , N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/test_schema.py (lines 7-39): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_state_and_echo"
+pass = "shape"
+tokens = "from N import N from N . N import N , N from N . N import N , N , N from N . N import N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import N"
+shape = "from N import N from N . N import N , N from N . N import N , N , N from N . N import N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/testing/test_state_and_echo.py (lines 7-35): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-test_policy"
+pass = "shape"
+tokens = "from N import N import N import N from N import N from N import N import N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , )"
+shape = "from N import N import N import N from N import N from N import N import N from N . N import ( N , N , N , N , N , N , N , N , N , N , N , ) from N . N import N from N . N . N import ( N , N , N , N , N , N , N , N , N , N , N , N , )"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in tests/transport/test_policy.py (lines 8-46): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-climate"
+pass = "shape"
+tokens = "from N import N import N from N . N import N , N , N from N import N , N from N import N , N , N from N import N , N , N , N , N from N . N import N , N , N , N from N . N import N from N . N . N import N from N . N . N import N from . N import N"
+shape = "from N import N import N from N . N import N , N , N from N import N , N from N import N , N , N from N import N , N , N , N , N from N . N import N , N , N , N from N . N import N from N . N . N import N from N . N . N import N from . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/controls/climate.py (lines 23-36): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-energy"
+pass = "shape"
+tokens = "from N import N from N . N import N , N , N , N from N import N from N import N , N from N import N , N from N import N , N , N from N . N import N , N , N , N , N , N from N . N import N from N . N import N from N . N . N import N from N . N . N import N , N from N . N . N import N"
+shape = "from N import N from N . N import N , N , N , N from N import N from N import N , N from N import N , N from N import N , N , N from N . N import N , N , N , N , N , N from N . N import N from N . N import N from N . N . N import N from N . N . N import N , N from N . N . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/controls/energy.py (lines 24-37): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-media"
+pass = "shape"
+tokens = "from N import N import N . N from N import N from N import N from N import N , N , N from N . N import N from N . N import N from N . N import N from N . N . N import N"
+shape = "from N import N import N . N from N import N from N import N from N import N , N , N from N . N import N from N . N import N from N . N import N from N . N . N import N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/controls/media.py (lines 20-30): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "import-header-shading"
+pass = "shape"
+tokens = "from N import N from N import N from N import N from N import N , N , N from N . N import N , N , N , N from N . N import N from N . N . N import N from . N import N , N"
+shape = "from N import N from N import N from N import N from N import N , N , N from N . N import N , N , N , N from N . N import N from N . N . N import N from . N import N , N"
+reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/controls/shading.py (lines 19-29): an import list states which public names a module uses; it carries no logic."
+
+[[allow]]
+id = "idiom-exception-class-only-docstring"
+pass = "shape"
+tokens = "class N ( N ) : class N ( N ) : class N ( N ) :"
+shape = "class N ( N ) : class N ( N ) : class N ( N ) :"
+reason = "language idiom: three classes in a row, each with one base and only a docstring (an exception ladder). It fires in the src/aioloxone/errors.py ladder and in the golden fixtures tests/provenance/golden/reference_impl.py and renamed_copy.py; the shape says 'subclass, nothing else'."
+
+[[allow]]
+id = "idiom-dict-literal-of-attribute-reads"
+pass = "shape"
+tokens = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
+shape = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
+reason = "language idiom: a dict literal whose values are plain attribute reads (a projection table: key: this object's field). Five rows in a row is the shape, the fewest that still covers the named tables: src/aioloxone/transport/rules.py (operator table), tests/protocol/test_auth.py (handler table) and the projections in tests/structure/test_parse.py, tests/test_redaction.py, tests/transport/test_vectors.py and tests/controls/test_climate.py; it fires nowhere else."

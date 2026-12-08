@@ -24,9 +24,9 @@ from aioloxone.testing.replay import decode_frames
 
 CORPUS = Path(__file__).resolve().parent
 ENTRY = CORPUS / "session-synthetic"
-#: Recorded entries still in the tree until the owner applies the retirement patch
-#: (``docs/provenance/proposed-patches/51-p11d-retire-house-recording.patch`` empties it).
-RETIRED: frozenset[str] = frozenset({"house-2026-11-11"})
+#: Recorded entries still in the tree: none since the owner retired ``house-2026-11-11``
+#: (owner decision 2026-12-06; patch 51 of WP-P.11d).
+RETIRED: frozenset[str] = frozenset()
 
 
 def _table_records() -> list[tuple[int, str, object]]:

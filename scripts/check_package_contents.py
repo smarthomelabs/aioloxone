@@ -15,7 +15,8 @@ It reads the built artefacts (``uv build``) and rejects an archive that carries:
     A directory that belongs to this repository's process, not to a library
     user: the rework paperwork, the provenance evidence, the owner patches, the
     agent configuration, the guards, the CI workflows, the imported ``legacy/``
-    history and the gate's own corpus under ``tests/provenance/golden``.
+    history, the gate's own corpus under ``tests/provenance/golden`` and the
+    real-house recordings under ``tests/corpus`` (finding L-M10).
 ``FORBIDDEN_TERMS``
     A name the citation lint treats as a *path* hit (``scripts/provenance/
     citations.py``: "a file or directory whose own name contains a term … is a
@@ -64,6 +65,9 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "scripts/guard",
     "legacy",
     "tests/provenance/golden",
+    # Finding L-M10: a real-house recording stays in the repository (rule 9)
+    # but never ships; its value table places the house.
+    "tests/corpus/house-2026-11-11",
 )
 
 #: Mirrors ``scripts/provenance/citations.py::TERMS``; pinned by a test.
