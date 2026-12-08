@@ -52,9 +52,9 @@ the fake (`FakeMiniserver`, `FakeMiniserverConfig`,
 (`default_structure`, `default_states` and its exported uuid constants —
 including `DEFAULT_ICON_UUID`, the icon a text-table entry carries when a
 test does not name one, §5.2), the corpus-driven conformance runner (a
-later package), and — the
-decision N2 addition — the **integration harness** of §8, whose names
-§8.4 fixes [P — shipped kit API].
+later package), the **integration harness** of §8 (the decision N2
+addition, whose names §8.4 fixes) and the **in-memory fake client** of §12
+(`FakeClient`, WP-P.10) [P — shipped kit API].
 
 1.4 Determinism: every salt, key pair, token and uuid the fake mints
 comes from an injectable seed; two runs with one seed produce
@@ -623,6 +623,73 @@ Three gaps A.13 must design around, stated as of this branch:
    event cannot be driven end to end. Accepted for now (owner ruling
    2026-11-11, GAP-9); the tracked additive knob is
    `push_table(table_type, entries)`, specified when a consumer needs it.
+
+## 12. The in-memory fake client (`FakeClient`)
+
+12.1 **Why it exists** [P — core plan §2.5, row P.10]. A consumer's tests
+in the core layout patch a client in at the integration's import site
+instead of dialling a device; the library therefore ships the client they
+patch. `aioloxone.testing.FakeClient`
+(:mod:`aioloxone.testing.client`) implements the public session surface —
+`connect`, `structure`, `probe`, the four `subscribe*` methods, `command`,
+`secured_command`, `secured_details`, `fetch_file`, `sys_info`,
+`start_updates`, the awaited `close`, `wait_ended`, `kill_token`,
+`snapshot`, `state`, `stats`, `target` and the event stream — with **no
+socket and no crypto**. It is a fake device in the kit's terms and a
+patched client in core's terms; `AGENTS.md` rule 4 stays true, because
+Home Assistant is not what is mocked.
+
+12.2 **It is the one device, twice.** The structure it serves is the
+document `FakeMiniserver` serves (`structures.default_structure()`, or one
+a test passes) through the same parser; its steering vocabulary is the
+wire fake's — `push(uuid, value)` (`push_text` for the text-table spelling),
+`feed` (no broadcast), `echo` (§5.2's write-moves-a-state rule, one
+implementation: `device.matching_echo`), `sent` as a tuple of the same
+`SentCommand` records, `states` as the device-side store a test asserts on
+(§5.3) — and its fault vocabulary is **the same `Fault` enumeration**
+(§4), one object, so `inject`/`clear_faults` read identically against
+either fake. The names the two fakes share live in
+:mod:`aioloxone.testing.device`, which imports no `aiohttp`, no
+`cryptography` and no `pytest`: building a fake client adds no module
+beyond the library's own structure model and the standard library, and
+loads no pytest plugin. That is what the wire fake's own names already
+cost — the kit package imports it eagerly — and the fake client adds
+nothing to it.
+
+12.3 **What it does, in the client's terms.** `connect()` applies the
+structure and emits nothing; the armed stream is `start_updates()`, which
+delivers the states the device holds the way `enablebinstatusupdate`
+answers (transport §3.5) and then the first `CONNECTED`, before it
+returns. A `str` push rides the text table and delivers a
+`TextStateEvent` beside the value; a credential-bearing text is redacted
+through the structure's own rule (SR-7.2) before it is stored or
+delivered. A write is recorded, an echo rule moves its state, and the
+read-back decides `verified` — with no rule a write is accepted and
+`verified` is `False` once the `VerifySpec` timeout passes, because a
+`Code 200` proves nothing (§5.2). A secured control is refused through
+`command()` and written through `secured_command()` with the device's
+visualisation password. `close()` latches, delivers `CLOSED` before it
+returns, and delivers nothing after it; `structure`, `snapshot()`,
+`stats`, `target` and `probe` read what the fake knows, and nothing here
+sleeps on a socket.
+
+12.4 **Faults, and parity with the wire.** `inject` applies the row
+transport §7.4 gives the signal the fault carries — read from
+`aioloxone.transport.policy` on the call, never restated — so `CLOSE_4003`
+produces the `AuthRequired`/`AUTH_REQUIRED` ending and the row's error,
+`CLOSE_4008` the `SlotsExhausted` event and a back-off, `DROP_TCP` the
+retryable lost-connection row, `LL_CODE_*` (with `route=` the command it
+answers) its own code's row, and `CHANGE_LAST_MODIFIED` the
+`StructureChanged` reload. Three differences from the wire are stated
+rather than hidden [P]: a pass that would wait out a back-off comes back
+at once; there is no token, so neither a `TokenChanged` nor a `kill_token`
+token exists; and the fake records a secured write on the plain route
+with `secured=True`, because it has no salt to hash. One scenario —
+connect, structure, a command, a push, a close — must produce the same
+observable projection against both fakes; the kit test asserts the
+equality (`tests/testing/test_fake_client_equivalence.py`), so a core
+test that patches the fake in asserts what a transport test asserts on
+the wire [P — core plan row P.10].
 
 ## Improvements (this layer, WP-R §5)
 

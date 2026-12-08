@@ -21,6 +21,20 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Added (0.2.0)
 
+- `aioloxone.testing.FakeClient` is the session a consumer's tests patch in
+  instead of building one: an in-memory implementation of the public session
+  surface — connect, structure, probe, the four subscription methods,
+  `command`, `secured_command`, `start_updates`, an awaited `close` and the
+  event stream — with no socket and no crypto. It serves the structure
+  document the shipped fake Miniserver serves, is steered by the same
+  `push`/`feed`/`echo` vocabulary and the same `Fault` enumeration
+  (`inject`, `clear_faults`), and records the same `SentCommand` objects, so a
+  test written against one fake runs against the other; a scenario covering
+  connect, a command, a push and a close is asserted to produce the same
+  observable results on both. Importing it adds no `aiohttp`, no
+  `cryptography` and no `pytest`. The names the two fakes share live in
+  `aioloxone.testing.device`; `aioloxone.testing` re-exports every name it
+  did before, unchanged.
 - `aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None)` reads a
   Miniserver's API-key probe — serial, firmware version, `httpsStatus`, the
   cloud-relay and trust flags — without building a session: no public key, no
