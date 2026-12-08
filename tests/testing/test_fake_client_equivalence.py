@@ -340,3 +340,136 @@ async def test_the_comparison_is_not_vacuous() -> None:
     client.echo(SWITCH_ACTION_UUID, "on", SWITCH_STATE_UUID)
     proven = await client.command(command)
     assert (proven.value, proven.verified) == ("1", True)
+
+
+#: The close paths a consumer drives, as §12.3 describes them: a session that
+#: never opened a pass, one that opened and never armed, one that armed, and one
+#: whose attempt raised. ``fault`` is armed before ``connect()``.
+_CLOSE_PATHS: tuple[dict[str, Any], ...] = (
+    {"label": "never", "connect": False, "arm": False},
+    {"label": "unarmed", "connect": True, "arm": False},
+    {"label": "armed", "connect": True, "arm": True},
+    {
+        "label": "failed",
+        "connect": True,
+        "arm": False,
+        "fault": {"fault": Fault.DROP_TCP, "route": "data/LoxAPP3.json"},
+    },
+)
+
+
+async def _observe_the_close(client: Any, inject: Any, path: dict[str, Any]) -> dict[str, Any]:
+    """Drive one close path and project what a subscriber and a reader can see (§12.3)."""
+    watcher = Watcher()
+    client.subscribe_connection(watcher.on_connection)
+    client.subscribe_events(watcher.on_event)
+    fault = path.get("fault")
+    if fault is not None:
+        inject(**fault)
+    error = "returned"
+    if path["connect"]:
+        try:
+            await client.connect()
+        except LoxoneError as exc:
+            error = type(exc).__name__
+        else:
+            if path["arm"]:
+                await client.start_updates()
+    state_before = client.state
+    probe_before = client.probe is not None
+    async with asyncio.timeout(DELIVERY_TIMEOUT):
+        await client.close()
+    return {
+        "error": error,
+        "state_before": str(state_before),
+        "state_after": str(client.state),
+        "connection": [str(change.state) for change in watcher.connection],
+        "events": _event_projection(watcher.events),
+        "probe_before": probe_before,
+        "probe_after": client.probe is not None,
+        "https_status": client.https_status,
+        "reconnects": client.stats.reconnects,
+    }
+
+
+async def test_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
+    """§12.3, B1: ``close()`` returns and delivers the same ``CLOSED`` flip on every close path.
+
+    The four paths a core test drives — never connected, a pass that never
+    armed, an armed pass, and an attempt that raised — return on both fakes and
+    leave the same observable projection: the error class, the state before and
+    after, the transitions a subscriber received, the probe record and the
+    reconnect count. Nothing sleeps on a socket and nothing waits for a delivery
+    that cannot come, which is what a fake whose ``close()`` only returns after
+    ``start_updates()`` gets wrong. ``https_status=2`` on both sides makes the
+    probe record part of the comparison: the wire keeps it once the probe
+    answered, whatever the attempt did next (§12.3).
+    """
+    in_memory = []
+    for path in _CLOSE_PATHS:
+        client = FakeClient(https_status=2)
+        in_memory.append(await _observe_the_close(client, client.inject, path))
+    over_loopback = []
+    for path in _CLOSE_PATHS:
+        async with run_harness(
+            client_session=client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
+        ) as harness:
+            over_loopback.append(await _observe_the_close(harness.session, harness.inject, path))
+    assert in_memory == over_loopback
+    assert [entry["state_after"] for entry in in_memory] == ["closed"] * 4
+    assert [entry["connection"] for entry in in_memory] == [
+        ["closed"],
+        ["closed"],
+        ["connected", "closed"],
+        ["closed"],
+    ]
+    assert [entry["probe_after"] for entry in in_memory] == [False, True, True, True]
+    assert [entry["https_status"] for entry in in_memory] == [None, 2, 2, 2]
+
+
+#: The three ways a fatal row meets ``connect()``: a socket close with no route,
+#: a 4003 on the structure request, and a 423 answering the probe.
+_FATAL_AT_CONNECT: tuple[dict[str, Any], ...] = (
+    {"fault": {"fault": Fault.CLOSE_4006}},
+    {"fault": {"fault": Fault.CLOSE_4003, "route": "data/LoxAPP3.json"}},
+    {"fault": {"fault": Fault.HTTP_STATUS, "code": 423, "path": "jdev/cfg/apiKey"}},
+)
+
+
+async def test_the_fatal_attempt_state_is_the_one_documented_difference(
+    client_session: aiohttp.ClientSession,
+) -> None:
+    """§12.4, m3: a fatal row met at ``connect()`` leaves the fake in ``AUTH_REQUIRED``, the wire in ``CONNECTING``.
+
+    Everything else about the path is equal, which is what the comparison below
+    asserts: the error class, the transitions a subscriber receives (none before
+    ``close()``, then the ``CLOSED`` flip), the probe record and the reconnect
+    count. The state is the one caller-visible divergence §12.4 states, and
+    pinning the wire's side here keeps a later rework of either ending from
+    quietly turning it into a parity claim.
+    """
+    in_memory = []
+    for arm in _FATAL_AT_CONNECT:
+        client = FakeClient(https_status=2)
+        in_memory.append(await _observe_the_close(client, client.inject, {"connect": True, "arm": False, **arm}))
+    over_loopback = []
+    for arm in _FATAL_AT_CONNECT:
+        async with run_harness(
+            client_session=client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
+        ) as harness:
+            over_loopback.append(
+                await _observe_the_close(harness.session, harness.inject, {"connect": True, "arm": False, **arm})
+            )
+    assert [entry["state_before"] for entry in in_memory] == ["auth_required"] * 3
+    assert [entry["state_before"] for entry in over_loopback] == ["connecting"] * 3
+    for in_memory_entry, over_loopback_entry in zip(in_memory, over_loopback, strict=True):
+        differing = {key for key in in_memory_entry if in_memory_entry[key] != over_loopback_entry[key]}
+        assert differing == {"state_before"}, differing
+    assert [entry["error"] for entry in in_memory] == [
+        "LoxoneUserDisabledError",
+        "LoxoneUserBlockedError",
+        "LoxoneUserDisabledError",
+    ]
+    assert [entry["connection"] for entry in in_memory] == [["closed"]] * 3
+    assert [entry["probe_after"] for entry in in_memory] == [True, True, False]
+    assert [entry["reconnects"] for entry in in_memory] == [0, 0, 0]
