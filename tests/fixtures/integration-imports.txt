@@ -1,0 +1,30 @@
+# The names the integration `ha-loxone-miniserver` imports from `aioloxone`,
+# read from its `integration/` and `custom/overlay/` trees (read-only) on top
+# of commit 3c45804096af0e5a22430c1115e6b31b1d1921fe.
+#
+# Evidence, not a specification: `tests/meta/test_public_surface.py` reads this
+# list and asserts that every name is in its source module's `__all__`, so a
+# rename or a dropped export breaks the test instead of the consumer. Regenerate
+# by re-reading the integration's `from aioloxone... import ...` statements; edit
+# this file only when the integration's imports really changed.
+#
+# "<module>: <name> <name> ...", one module per line, names alphabetical.
+aioloxone: AuthRequired Command CommandResult ConnectionChanged ConnectionState LoxoneArgumentError LoxoneAuthError LoxoneCommandError LoxoneCommandRejected LoxoneConnectionError LoxoneError LoxoneInvalidCredentialsError LoxoneLockedError LoxoneSecuredCodeError LoxoneTimeoutError LoxoneUnsupportedError LoxoneUserBlockedError LoxoneUserDisabledError SessionEvent SlotsExhausted Snapshot StateValue StructureChanged StructureStore Target TokenChanged TokenData VerifySpec WeatherEvent
+aioloxone.contract: StructureChanged
+aioloxone.controls.climate: AcControl AcControlMode ActiveMode ActiveState ClimateMode ClimateTargetState IRoomController IRoomControllerV2 NamedMode OperatingMode VENTILATION_MANUAL_PROFILE Ventilation VentilationDetails VentilationPreset VentilationReason VentilationTimerState ac_action ac_climate_mode capability_modes named_mode_id named_mode_name override_reason parse_named_modes parse_override_entries ventilation_mode_name ventilation_speed
+aioloxone.controls.daytimer: Daytimer IRCDaytimer IRCV2Daytimer PoolDaytimer
+aioloxone.controls.energy: EnergyFlowMonitor EnergyManager EnergyManager2 EnergyRole Meter MeterType NO_PRICE_SENTINEL PowerUnit Wallbox Wallbox2 meter_format parse_wallbox_session supply_time_remaining
+aioloxone.controls.inputs: DigitalKind InfoOnlyDigital Pushbutton PushbuttonKind Radio Slider Switch TextInput TimedSwitch UpDownAnalog UpDownDigital UpDownDirection ValueSelector analog_value digital_value_is_on text_state_icon_and_color timed_switch_is_on
+aioloxone.controls.intercom: Intercom IntercomV2 SecuredDetails StreamAddressParts bell_active parse_secured_details
+aioloxone.controls.lighting: CIRCUIT_LEVEL_STATES ColorPickerV2 Dimmer HsvColor LightControllerV2 LightsceneRGB Mood PickerType TempColor lcv2_circuit_level lcv2_is_on lcv2_mood_is_off lightscene_active_scene_option parse_color parse_mood_list percent_to_position plan_temp_turn_on plan_turn_on position_to_percent
+aioloxone.controls.media: AudioZoneV2 PlayState accepts_absolute_volume presence_command
+aioloxone.controls.security: Alarm AlarmArmMode AlarmMode NfcAccessEvent NfcCodeTouch PresenceDetector SmokeAlarm SmokeCause Tracker alarm_delay alarm_mode_from_states nfc_access_events nfc_timestamp requires_code smoke_causes tracker_entries unix_timestamp
+aioloxone.controls.shading: AUTO_ACTIVE_STATE AUTO_STATE_FALLBACK CoverKind Gate Jalousie JalousieAutoMode MotionDirection Window WindowContact WindowMonitor WindowPosition gate_position_command gate_stop_command has_lock_info jalousie_auto_command jalousie_auto_mode jalousie_open_percent jalousie_position_command lamelle_command parse_window_states raw_number window_position window_stop_command window_unlocked
+aioloxone.controls.system: MessageCenter MessageEntry Severity SysInfo SysInfoNode message_center_issue_id message_center_summary parse_message_entries parse_notification parse_sys_info
+aioloxone.controls.weather: ForecastEntry WeatherCondition WeatherServer WeatherSnapshot
+aioloxone.protocol.tables: WeatherTableEntry
+aioloxone.protocol.timebase: loxone_time_to_2009_epoch
+aioloxone.redaction: redacted_payload
+aioloxone.structure: Control JsonValue LockSource LockState MINIMUM_SUPPORTED_FIRMWARE MiniserverType MsInfo Room Structure UNLOCKED clean_unit diff is_writable parse_format parse_lock software_version_string temperature_unit
+aioloxone.structure.units: TemperatureUnit temperature_unit
+aioloxone.transport: ApiKeyInfo AuthFailureLedger DialTarget HttpApi MiniserverClient parse_url

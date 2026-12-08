@@ -130,7 +130,7 @@ from aioloxone.transport.cloud import (
     resolve_remote,
     ws_url,
 )
-from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, decide_tls
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, Sleep, check_firmware_floor, decide_tls
 from aioloxone.transport.policy import PASSWORD_REJECTED, AuthFailureLedger, classify
 from aioloxone.transport.rules import (
     evaluate_predicate,
@@ -141,6 +141,7 @@ from aioloxone.transport.rules import (
     opens_a_document,
     plan_dial,
     refuses_file_request,
+    tls_port_for_upgrade,
 )
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
@@ -154,7 +155,7 @@ if TYPE_CHECKING:
 
     from aioloxone.structure.model import Structure
 
-__all__ = ["STRUCTURE_FILE", "MiniserverClient"]
+__all__ = ["STRUCTURE_FILE", "MiniserverClient", "probe"]
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -244,6 +245,78 @@ class _PassArtifacts:
     public_key: RSAPublicKey | None = None
     session_key: SessionKey | None = None
     salt: Salt | None = None
+
+
+#: The ports a probe may name: one octet pair, refused outside the range (§2.1).
+_PORT_FLOOR: Final[int] = 1
+_PORT_CEILING: Final[int] = 65535
+
+
+async def probe(
+    session: aiohttp.ClientSession,
+    host: str,
+    *,
+    port: int | None = None,
+    ssl: _ssl.SSLContext | bool | None = None,
+    sleep: Sleep | None = None,
+) -> ApiKeyInfo:
+    """Read one Miniserver's API-key probe without building a session (transport §2.1-§2.7).
+
+    The one call a discovery or configuration flow needs before it knows
+    whether to build a session at all: reachability, the serial, the firmware
+    version and the ``httpsStatus`` the TLS decision reads (§2.7). It sends
+    exactly the probe — no key exchange, no websocket, no authentication, no
+    token — and returns the typed result, whose ``repr`` hides the serial.
+
+    The TLS value follows §2.3 exactly as the session's own dial does: an
+    explicit scheme in ``host`` or a context in ``ssl`` is the caller's TLS
+    choice, ``ssl=False`` is the plain choice, and only "no choice" — no scheme
+    **and** ``ssl=None`` — lets the probe decide, which is why the no-choice
+    branch probes over plain HTTP and reports the answer in
+    ``ApiKeyInfo.https_status`` rather than guessing a port. The port follows
+    the decided scheme: ``port`` when given, else the input's own, else the
+    scheme's default — and a no-choice input's plain 80 becomes the HTTPS
+    default on the TLS branch (§2.3's upgrade, :func:`tls_port_for_upgrade`).
+    The JSON downloads stay the caller's: this is the probe, not the session.
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession`` (§1.2); the library
+            never creates one.
+        host: A bare host, or one URL as :func:`parse_url` accepts it (§2.1).
+        port: The port to dial; ``None`` keeps the one the input names, else
+            the decided scheme's default.
+        ssl: ``False`` for plain, ``None`` for "no choice" (§2.3), or a
+            caller-built ``SSLContext`` (built outside the loop).
+        sleep: The retry back-off (a test seam, §3.3); the event loop's sleep
+            when ``None``.
+
+    Returns:
+        The typed probe result (§2.7).
+
+    Raises:
+        LoxoneConnectionError: ``url-scheme``/``url-host``/``url-choice`` for a
+            configuration refusal raised before any traffic, or the
+            unreachable case.
+        LoxoneTimeoutError: the device did not answer inside the §3.3 budget.
+        LoxoneError: the §3.6 class of an answered non-200 status, and
+            ``probe-reply-unparsable`` (§2.7).
+    """
+    if port is not None and not _PORT_FLOOR <= port <= _PORT_CEILING:
+        message = "the address carries an unusable port"
+        raise LoxoneConnectionError(message, reason="url-host")
+    address = parse_url(host)
+    decision = decide_tls(address.scheme if address.scheme_given else None, ssl, None)
+    if port is not None:
+        dialled = port
+    elif decision.tls and not address.scheme_given:
+        dialled = tls_port_for_upgrade(address.port)
+    else:
+        dialled = address.port
+    target = DialTarget(scheme="https" if decision.tls else "http", host=address.host, port=dialled)
+    wait = sleep if sleep is not None else asyncio.sleep
+    api = HttpApi(session, target, ssl=True if ssl is None else ssl, sleep=wait)
+    info, _final_url = await api.probe_api_key()
+    return info
 
 
 class MiniserverClient:

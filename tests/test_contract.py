@@ -1226,22 +1226,38 @@ def _live_methods(live: type) -> set[str]:
     return out
 
 
-#: The names R.3 adds to ``aioloxone.__all__`` beyond the committed snapshot,
-#: each with the ruling that authorises it. §5 allows an additive change and
-#: asks for the delta to be named, so the delta is pinned rather than left open.
-#: Every one of the three is a public name of the module the root re-exports:
-#: the committed ``contract.pyi`` and ``errors.pyi`` list it in their own
-#: ``__all__``, so leaving it off the root would make the root an incomplete
-#: view of those two modules.
+#: The names the root ``aioloxone.__all__`` carries beyond the committed
+#: snapshot, each with the ruling that authorises it. §5 allows an additive
+#: change and asks for the delta to be named, so the delta is pinned rather
+#: than left open. Two groups:
 #:
-#: * ``Target`` — CG-G10-13 (the resolved target record, in ``contract.pyi.__all__``).
-#: * ``StructureStore`` — CG-G10-3 (the structure-cache seam, in ``contract.pyi.__all__``).
-#: * ``LoxoneArgumentError`` — CG-G10-8 (the refusal class, in ``errors.pyi.__all__``).
+#: * R.3's three — every one a public name of a module the root re-exports, and
+#:   listed in that module's own ``__all__`` in the snapshot, so leaving it off
+#:   the root would make the root an incomplete view:
+#:   ``Target`` (CG-G10-13), ``StructureStore`` (CG-G10-3) and
+#:   ``LoxoneArgumentError`` (CG-G10-8).
+#: * WP-P.8's five (finding M16, core plan row P.8): the client and the two
+#:   records a consumer of it needs — ``MiniserverClient``, ``ApiKeyInfo``,
+#:   ``AuthFailureLedger`` — plus the one-call probe ``probe`` and the raw
+#:   command-path gate ``validate_command_path``. Each is a public name of the
+#:   module that defines it (``aioloxone.transport``, ``aioloxone.controls``)
+#:   and is exported from the root so a consumer imports it one way.
 #:
 #: The redaction names are **not** here: CG-3 and CG-G10-6 name them as members
 #: of ``aioloxone.redaction``, and ``PERSONAL_FIELDS`` is that module's single
 #: published set.
-AUTHORED___ALL___DELTA: frozenset[str] = frozenset({"Target", "StructureStore", "LoxoneArgumentError"})
+AUTHORED___ALL___DELTA: frozenset[str] = frozenset(
+    {
+        "Target",
+        "StructureStore",
+        "LoxoneArgumentError",
+        "MiniserverClient",
+        "ApiKeyInfo",
+        "AuthFailureLedger",
+        "probe",
+        "validate_command_path",
+    }
+)
 
 
 def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
