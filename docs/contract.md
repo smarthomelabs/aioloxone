@@ -523,6 +523,25 @@ keeps the whole-section and raw-block rules under every key: an entry
 keyed `mediaServer` is marked whole and one keyed `raw` or `details` is
 left out (fix round P.5e).
 
+## Test doubles
+
+A consumer's tests do not have to reach a device. The kit ships
+`aioloxone.testing.FakeClient`: an in-memory implementation of the session
+surface above — `connect`, `structure`, `probe`, `https_status`, `target`,
+`stats`, the four subscription methods, `command`, `secured_command`,
+`secured_details`, `fetch_file`, `sys_info`, `start_updates`, `snapshot`, an
+awaited `close` and the event stream — with no socket and no crypto,
+serving the same synthetic structure document, `SentCommand` records and
+`Fault` enumeration as the wire fake. It satisfies this contract, not a
+subset of it: a test that puts it where a session is built asserts what a
+test against a real session asserts. What a consumer replaces is that call —
+`_build_session` in the integration's entry — and not the class: the fake
+takes no host, user, password or token and is a `MiniserverSession`, never a
+`MiniserverClient`, so the field that holds it is annotated
+`MiniserverSession`. Its behaviour, and the places where it deliberately
+differs from the wire, are specified in
+[`docs/spec/testing.md`](spec/testing.md) §12.
+
 ## Versioning
 
 - Contract v1 is **unreleased** (owner ruling of 2026-11-04,

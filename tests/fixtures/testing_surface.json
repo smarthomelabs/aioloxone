@@ -7,14 +7,19 @@
   "`all`: `aioloxone.testing.__all__` in its declared order.",
   "`dirmods`: the public names `dir(aioloxone.testing)` listed - its own names",
   "  plus the submodules its imports bound on the package, `encoding` among them.",
-  "`allowed_additions`: names the surface may gain later; empty today.",
+  "`allowed_additions`: names the surface gained after `main`: WP-P.10's `FakeClient`,",
+  "  the `client` module that defines it and the `device` module it shares with the wire fake.",
   "`encoding`: the kind of object a bare import must bind as `kit.encoding`.",
   "`encode_header`: the `__name__` that encoder must report.",
   "`tests/test_import_weight.py` compares a fresh interpreter against this file."
  ],
  "encoding": "module",
  "encode_header": "encode_header",
- "allowed_additions": [],
+ "allowed_additions": [
+  "FakeClient",
+  "client",
+  "device"
+ ],
  "base": "main@df2bc7d",
  "all": [
   "CATEGORY_UUID",
@@ -39,6 +44,7 @@
   "CorpusFrame",
   "CorpusMeta",
   "ExpectedEvent",
+  "FakeClient",
   "FakeMiniserver",
   "FakeMiniserverConfig",
   "FakeMiniserverFactory",

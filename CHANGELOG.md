@@ -21,6 +21,48 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Added (0.2.0)
 
+- `aioloxone.testing.FakeClient` is a session a consumer's tests can put in
+  place of the one the integration builds, so they never dial a device: an
+  in-memory implementation of the public session surface — connect, structure,
+  probe, `https_status`, the four subscription methods, `command`,
+  `secured_command`, `start_updates`, an awaited `close` and the event stream —
+  with no socket and no crypto. `close` returns, and delivers `CLOSED`, on every
+  path the client's does: a session that never connected, one that opened a pass
+  and never armed, one that armed, and one whose attempt raised. It replaces the
+  call that builds the session,
+  not the class: it takes no host, user, password or token, and it is a
+  `MiniserverSession`, not a `MiniserverClient`, so the field that holds it is
+  annotated `MiniserverSession`. It serves the structure document the shipped
+  fake Miniserver serves, is steered by the same `push`/`feed`/`echo`
+  vocabulary and the same `Fault` enumeration (`inject`, `clear_faults`) —
+  `route=` on a socket fault and `path=` on `HTTP_STATUS` pick the command or
+  the request the fault fires on, exactly as they do on the wire fake — and
+  records the same `SentCommand` objects, so the same scenario produces the
+  same observable results on both; connect, a command, a push, a close, a
+  routed close 4003 and a fault naming the structure download are asserted to
+  do so. The structure download is modelled as it is on the wire — a request on
+  the authenticated websocket — so `route=` naming it fires inside `connect()`
+  while an `HTTP_STATUS` naming it never answers it. A fault the bootstrap
+  requests meet fails the attempt, as it does on the wire: `connect()` raises
+  the row's error and no reconnect is counted, because no pass opened. Such an
+  ending is not announced either — no stream was armed to carry it — so a
+  subscriber registered before `connect()` receives the `CLOSED` flip of the
+  `close()` that follows and nothing before it, as it does against a device.
+  A status
+  answering `fetch_file` or `sys_info` raises that status's own transport error
+  and leaves the pass running. The probe record carries the `https_status`,
+  `local` and `in_trust` values the constructor was given, and outlives
+  `close()` — and an attempt that failed after the probe answered — so a
+  consumer of the TLS and relay fields is testable without a device; an attempt
+  whose probe itself failed answers `None`, as the client does. A selector a
+  fault does not use — `route=` on a fault that never
+  consults it, `path=` on anything but `HTTP_STATUS` — is refused with
+  `ValueError` instead of being accepted and ignored.
+  Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names
+  the two fakes share live in `aioloxone.testing.device`;
+  `aioloxone.testing` re-exports every name it did before, unchanged, and
+  `aioloxone.testing.server` re-exports them too — its `__all__` gains the four
+  synthetic-identity constants — so no import path a consumer uses changes.
 - `aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None)` reads a
   Miniserver's API-key probe — serial, firmware version, `httpsStatus`, the
   cloud-relay and trust flags — without building a session: no public key, no
