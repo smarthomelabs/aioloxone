@@ -318,5 +318,6 @@ pytest (fast subset, no network)..............................................Pa
 ```
 
 The suite goes from 4648 to 4650 tests: the clamping-floor test and the
-refusal-wording test are the two additions, and no existing test changed
-expectation.
+refusal-wording test are the two additions; the item-3 sweep's expectation
+for the four clamping callers changed from a refusal to their floor form for
+`-(10**limit)`.
