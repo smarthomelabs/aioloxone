@@ -1,13 +1,13 @@
 """The remaining public callables refuse an unspellable integer with the typed word.
 
-Review L.5g Major 1 (WP L.5h): the invariant L.5g established — every public
-refusal is an aioloxone exception — was wider than what L.5g fixed. These
-callables spelled a caller-supplied integer with ``str()``, ``repr()`` or an
-f-string, or carried one in a ``KeyError``, before any gate could refuse it,
-so an integer past ``sys.get_int_max_str_digits()`` leaked the interpreter's
-bare ``ValueError``. Each row of the table below names a public caller the
-review found, and the refusal word it owes: ``argument_out_of_range`` or the
-builder's own word for a miss of that shape (README §Arguments out of range).
+Review L.5g Major 1 (WP L.5h): the L.5g review listed public callables that
+L.5g did not fix. These callables spelled a caller-supplied integer with
+``str()``, ``repr()`` or an f-string, or carried one in a ``KeyError``, before
+any gate could refuse it, so an integer past ``sys.get_int_max_str_digits()``
+leaked the interpreter's bare ``ValueError``. Each row of the table below names
+a public caller the review found, and the refusal word it owes:
+``argument_out_of_range`` or the builder's own word for a miss of that shape
+(README §Arguments out of range).
 """
 
 from __future__ import annotations

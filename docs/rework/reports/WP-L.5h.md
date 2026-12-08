@@ -3,10 +3,10 @@
 Branch `wp/L.5h-bare-errors` from the L.5g head `2b2d5e6`, worktree
 `L.5h/aioloxone`. Brief: `opencode/L.5h-prompt.md`; sites reviewed in
 `P.0/reports/L.5g-review-ds.md` section **Major 1** only. This WP is the
-review's follow-through: L.5g established that every public refusal is an
-aioloxone exception, but nine callables (nine names, seven bullets — see
-below) still leaked the interpreter's bare `ValueError` — or, for one, an
-unspellable `KeyError` — for an integer past `sys.get_int_max_str_digits()`.
+review's follow-through: L.5g made four edge-case refusals typed; its review
+listed nine more callables (nine names, seven bullets — see below) that still
+leaked the interpreter's bare `ValueError` — or, for one, an unspellable
+`KeyError` — for an integer past `sys.get_int_max_str_digits()`.
 Each item was done test-first, one small commit each, against one
 parametrised module `tests/controls/test_unspellable_integers.py` that grows
 one row per item and calls each public callable with
@@ -378,6 +378,10 @@ integer: the rest either spell a value that has already passed a gate
 spell a literal or a `str()`-normalised text (`security`, `shading`,
 `inputs._updown_word`'s `action`), or interpolate a length, a type name or an
 XML error (`system.parse_sys_info`, `lightscene_scene_command_by_name`).
+That survey read refusal *messages* only. It never read the strings the
+builders write **to the wire**, and four of those spell an absolute time —
+which is why the claim above was too wide; fix round 2 swept those too and
+found the five leaks (section **L.5h3** below).
 
 ### Backlog — public decode helpers that still leak, not fixed here
 
@@ -394,6 +398,14 @@ Neither is a command builder, so neither belongs to the L.5h sentence; both
 are public (`system.__all__`) and should refuse with `argument_out_of_range`
 the way the builders now do. Suggested follow-up: spell the namespace through
 `_spellable` and give `render_text` the shared digit gate.
+
+One more pre-existing defect the round-2 sweep measured, also not this WP's:
+`Ventilation.command_preset("nope")` refuses with the right word
+(`argument_out_of_range`) but the message spells a bound method —
+`preset is not an accepted value: <built-in method index of str object at
+0x…>` — because `climate.py:2731` calls `_refuse("preset", preset.index)` and
+`preset` is not a profile there. Suggested follow-up: pass the value, not the
+method (review L.5h final, Minor 3).
 
 ### Gates (this round, all `uv run --frozen`, pytest `-p no:cacheprovider`)
 
@@ -439,3 +451,117 @@ review round 1 and fixed here). The decode helpers
 Nothing the review asked for was skipped. No protected path changed, so there
 are no proposed patches. `ff8c92a`'s commit subject is left as it is, as
 explained under Major 2. The two decode-side leaks are reported, not fixed.
+
+## L.5h3 — fix round 2 (`P.0/reports/L.5h-final-review.md`, FIX FIRST)
+
+Rounds 1 and 2 asserted one sweep row per callable, and no row handed an
+unspellable integer to an **absolute-time** slot. Five builders spell that
+slot after reading it, so they passed the sweep and kept raising the
+interpreter's own `ValueError`. The sentence above saying the survey "found no
+other leak" is amended for the same reason: it surveyed refusal messages, not
+the strings written to the wire. Both are dealt with here.
+
+### Blocker 1 — the `until` slot of `override_command` and the three US timers
+
+- **Failing before** (`d024f5e`), `5 failed, 16 passed in 0.26s`, every
+  failure the bare `ValueError: Exceeds the limit (4300 digits) for integer
+  string conversion; use sys.set_int_max_str_digits() …`, never
+  `LoxoneArgumentError`:
+
+  | Row | Site |
+  |---|---|
+  | `[override_command until]` | `climate.py:730` |
+  | `[IRoomControllerV2.override_command until]` | `climate.py:730` |
+  | `[ClimateControllerUS.command_mode_timer until]` | `climate.py:2397` |
+  | `[ClimateControllerUS.command_start_ventilation_timer until]` | `climate.py:2405` |
+  | `[ClimateControllerUS.command_start_emergency_timer until]` | `climate.py:2413` |
+
+  The negative side was already typed: `_absolute_time` refuses anything
+  below `-1` through `climate._refuse`, which spells message-safe. The
+  positive side passed `as_count` and was spelled afterwards.
+- **Changed**: `_absolute_time` ends with `_refuse_unspellable_integer(whole)`
+  — the one line the review measured — with the import and a docstring
+  sentence saying why. The single function that decides an absolute time now
+  decides whether the interpreter can spell it, in either sign, so all four
+  callers are covered once and no caller can forget the slot again. Nothing
+  that works today changes: the reader still returns an `int` as it stands
+  and the gate refuses only what `str()` cannot print.
+- **Commit**: `7ea89b7` (controls: refuse an unspellable absolute time before
+  it is spelled). The four rows, one helper per control type and the fix are
+  one commit because this repository's own pre-commit hook runs the fast
+  suite: a red test cannot be committed on its own, and `SKIP=` and
+  `--no-verify` are not options (AGENTS.md, herdr-worker). The red run above
+  is this session's, on the tree before the fix.
+- **Green**: `21 passed in 0.15s` for
+  `tests/controls/test_unspellable_integers.py` (16 cases before, 5 new), and
+  `1159 passed in 4.93s` for `tests/controls tests/test_contract.py` against
+  the review's `1154 passed` at `d024f5e` — the five new cases are the whole
+  difference. No existing test was edited: the additions are four rows, two
+  control-building helpers and one import.
+- **Non-vacuous**: `Non-vacuous: reverting _refuse_unspellable_integer(whole)
+  in climate._absolute_time fails
+  test_an_unspellable_integer_refuses_typed_at_every_remaining_public_caller`
+  for the five cases `[override_command until]`,
+  `[IRoomControllerV2.override_command until]`,
+  `[ClimateControllerUS.command_mode_timer until]`,
+  `[ClimateControllerUS.command_start_ventilation_timer until]` and
+  `[ClimateControllerUS.command_start_emergency_timer until]`, each with the
+  bare `ValueError` at `climate.py:730`, `:730`, `:2397`, `:2405` and
+  `:2413`.
+
+### Text edits (review Minor 1, 2, 3 and 4)
+
+| Review item | Where | What changed |
+|---|---|---|
+| Minor 1 | this report's intro | "L.5g established that every public refusal is an aioloxone exception, but nine callables … still leaked" → "L.5g made four edge-case refusals typed; its review listed nine more callables … that still leaked". Anchored in `WP-L.5g.md`'s own title ("four edge-case refusals") and its "Not library-wide" paragraph. |
+| Minor 2 | `tests/controls/test_unspellable_integers.py:3` | "the invariant L.5g established — every public refusal is an aioloxone exception — was wider than what L.5g fixed" → "the L.5g review listed public callables that L.5g did not fix". |
+| Minor 3 | backlog above | One paragraph added for `Ventilation.command_preset`, measured at this head: `command_preset("nope")` refuses with the right word but the message reads `preset is not an accepted value: <built-in method index of str object at 0x…>`, because `climate.py:2731` passes `preset.index` (the bound `str.index`) where `preset` is not a profile. Pre-existing, not fixed here. |
+| Minor 4 | `CHANGELOG.md` + the round-1 survey paragraph | The L.5h bullet now names the `until` slot of `override_command` and the three `ClimateControllerUS` timers, so the claim it already made is true rather than withdrawn; and the survey sentence now says it read refusal messages only, with the wire spellings swept in this round. |
+
+`grep` for the struck phrase leaves no third occurrence: the only other one,
+report line 126, quotes the L.5h review's own invariant as the scope argument
+for item 6, which is a claim about that review and not the L.5g one.
+
+### Gates (this round, all `uv run --frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+4807 passed in 337.76s (0:05:37)
+uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 67 modules are above 95.00 %.
+uv run --frozen mypy
+Success: no issues found in 203 source files
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+204 files already formatted
+```
+
+All five gates ran in this session on this round's tree. `4807` is the
+previous `4802` plus the five cases; the full suite ran once, before
+`check_coverage.py` read its data. The commit `7ea89b7` also ran the full
+pre-commit hook set through the shared git directory (the worktree's `.venv`
+on `PATH` so the hook could find `prek`): yaml / json / toml checks, large
+files, private key, end-of-files, trailing whitespace, ruff check, ruff
+format, secrets, mypy strict, protected files, guard parity, provenance gate
+(report-only) and the fast pytest subset, nothing skipped and nothing
+bypassed. `prek run --all-files` was not run as a separate command; the
+per-commit run plus the repo-wide ruff and mypy gates above are the same
+hooks.
+
+### What the PR text should say about scope
+
+The earlier sentence stands, with one addition: "... and the `until` slot of
+`override_command` (module and `IRoomControllerV2`) and the three
+`ClimateControllerUS` timer builders refuse it too, through the shared
+absolute-time reader (fix round 2)." The decode helpers
+`message_center_issue_id` and `parse_cfg_api`, and the `command_preset`
+message, remain follow-up.
+
+### Not done in this round
+
+Nothing the brief asked for was skipped. No protected path changed, so there
+are no proposed patches. The decode-side leaks and the `command_preset`
+message are reported and backlogged, not fixed: they are outside the L.5h
+sentence and outside this round's brief. `ff8c92a`'s commit subject stays as
+it is (L.5h2 Major 2). No commit in this round carries a trailer.

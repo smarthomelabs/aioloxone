@@ -326,7 +326,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `ventilation_timer_command` and `node_value_command`, and
   `LightControllerV2.command_change_mood` and `command_learn` refuse a mood
   id of that shape with the typed word rather than the interpreter's error.
-  (WP L.5h, L.5h2.)
+  The `until` slot of `override_command` and the three `ClimateControllerUS`
+  timer builders read their end time through the same gate, so an end time
+  too long to spell refuses there too.
+  (WP L.5h, L.5h2, L.5h3.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
