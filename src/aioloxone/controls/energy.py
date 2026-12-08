@@ -31,6 +31,7 @@ from typing import Any, ClassVar, Final
 
 from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
+from aioloxone.controls._shared import _spellable
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.firmware import loxone_timestamp
@@ -943,7 +944,11 @@ def _checked_view(view: str) -> str:
     range; D §EnergyFlowMonitor 2730-2736; vector ``ctl-en-008``].
     """
     if view not in EFM_VIEWS:
-        msg = f"unknown EnergyFlowMonitor view {view!r}, expected one of {sorted(EFM_VIEWS)}"
+        # The message never spells the refused value: ``repr()`` of an int
+        # past the interpreter's digit limit raises a bare ``ValueError``,
+        # so the refusal text names it by sign and digit count instead
+        # (review L.5g Major 1, README §Arguments out of range).
+        msg = f"unknown EnergyFlowMonitor view {_spellable(view)}, expected one of {sorted(EFM_VIEWS)}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return view
 

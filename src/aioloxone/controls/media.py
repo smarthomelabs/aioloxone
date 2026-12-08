@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number
 from aioloxone.contract import Command
-from aioloxone.controls._shared import format_wire_number, number_argument, whole_number_argument
+from aioloxone.controls._shared import _spellable, format_wire_number, number_argument, whole_number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -326,7 +326,11 @@ def command_action(name: str) -> str:
     """
     word = COMMAND_WORDS.get(name)
     if word is None:
-        msg = f"AudioZoneV2 has no {name!r} command"
+        # The message never spells the refused value: ``repr()`` of an int
+        # past the interpreter's digit limit raises a bare ``ValueError``,
+        # so the refusal text names it by sign and digit count instead
+        # (review L.5g Major 1, README §Arguments out of range).
+        msg = f"AudioZoneV2 has no {_spellable(name)} command"
         raise LoxoneArgumentError(msg, reason="no_such_command")
     return word
 

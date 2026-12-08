@@ -19,7 +19,9 @@ from typing import Any, Final, cast
 import pytest
 
 from aioloxone.controls.climate import override_command
+from aioloxone.controls.energy import totals_command
 from aioloxone.controls.intercom import secured_details_request
+from aioloxone.controls.media import command_action
 from aioloxone.controls.security import alarm_arm_command, alarm_command
 from aioloxone.controls.shading import jalousie_auto_command
 from aioloxone.errors import LoxoneArgumentError
@@ -66,6 +68,16 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
             "secured_details_request uuid",
             lambda: secured_details_request(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
+        ),
+        (
+            "totals_command view",
+            lambda: totals_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "command_action name",
+            lambda: command_action(_wrong(UNSPELLABLE)),
+            "no_such_command",
         ),
     ]
 
