@@ -854,7 +854,7 @@ class FakeClient:
         row, close_code = self._row_of(fault, armed)
         if fault is Fault.HTTP_STATUS:
             if not row.retry:
-                self._end_fatally(row, None)
+                self._end_fatally(row, None, announce=False)
             return self._http_error(int(armed.params["code"]))
         if fault in LL_CODE_OF:
             # A code where the structure should be is not the document the version
@@ -864,7 +864,7 @@ class FakeClient:
             return LoxoneConnectionError(_NOT_THE_STRUCTURE_MESSAGE)
         if row.retry:
             return LoxoneConnectionError(_SOCKET_FAULT_MESSAGE, reason=row.reason)
-        self._end_fatally(row, close_code)
+        self._end_fatally(row, close_code, announce=False)
         return self._fatal_error()
 
     def _abandon_the_attempt(self) -> None:
@@ -944,18 +944,24 @@ class FakeClient:
 
         return http_error(status, html_404=status == _NOT_FOUND)
 
-    def _end_fatally(self, row: ClosePolicy, close_code: int | None) -> None:
+    def _end_fatally(self, row: ClosePolicy, close_code: int | None, *, announce: bool = True) -> None:
         """Apply a never-retried row: the state, the ``AuthRequired`` event and the error (§4.2).
 
         The lifecycle flip is posted before the row's event, the order the wire's
         supervisor produces (a close is classified after the socket is gone), so a
         consumer reads the same sequence from either fake.
+
+        ``announce=False`` is the ending a bootstrap attempt meets: no stream was
+        ever armed, so there is nothing the flip could be delivered to — and the
+        wire delivers nothing on that path either, its supervisor not having
+        classified the close (§12.4). The state still carries the ending.
         """
         self._fatal = row.error
         self._fatal_reason = row.reason
         self._connected = False
-        self._set_state(ConnectionState.AUTH_REQUIRED, reason=row.reason, close_code=close_code)
-        self._post_event(AuthRequired(reason=row.reason or ""))
+        self._set_state(ConnectionState.AUTH_REQUIRED, reason=row.reason, close_code=close_code, announce=announce)
+        if announce:
+            self._post_event(AuthRequired(reason=row.reason or ""))
 
     def _reconnect(self, *, reason: str | None, close_code: int | None) -> None:
         """End the pass and come back at once: ``RECONNECTING`` then ``CONNECTED`` (§4.2, §7.4).
@@ -1051,7 +1057,14 @@ class FakeClient:
 
     # ------------------------------------------------------------- state and delivery
 
-    def _set_state(self, state: ConnectionState, *, reason: str | None = None, close_code: int | None = None) -> None:
+    def _set_state(
+        self,
+        state: ConnectionState,
+        *,
+        reason: str | None = None,
+        close_code: int | None = None,
+        announce: bool = True,
+    ) -> None:
         """Move to ``state`` and announce it only on a real flip (transport §1.4)."""
         if state is ConnectionState.RECONNECTING and not self._ever_connected:
             state = ConnectionState.CONNECTING
@@ -1060,7 +1073,8 @@ class FakeClient:
         if state is self._state:
             return
         self._state = state
-        self._post_event(ConnectionChanged(state=state, reason=reason, close_code=close_code))
+        if announce:
+            self._post_event(ConnectionChanged(state=state, reason=reason, close_code=close_code))
 
     def _apply_state(self, uuid: str, value: StateValue) -> None:
         """Store one confirmed value, settle the read-backs waiting on it, and deliver it (§5.2)."""
@@ -1102,10 +1116,14 @@ class FakeClient:
         while True:
             await self._wake.wait()
             self._wake.clear()
-            while self._queue:
-                kind, uuid, payload = self._queue.popleft()
-                await self._deliver(kind, uuid, payload)
-            self._idle.set()
+            await self._deliver_queued()
+
+    async def _deliver_queued(self) -> None:
+        """Deliver everything in the queue, in order, then mark the session idle (§4.4)."""
+        while self._queue:
+            kind, uuid, payload = self._queue.popleft()
+            await self._deliver(kind, uuid, payload)
+        self._idle.set()
 
     async def _deliver(self, kind: str, uuid: str | None, payload: object) -> None:
         """Hand one item to its subscribers; a failing callback is logged and never ends delivery (§4.4.4)."""
@@ -1131,8 +1149,19 @@ class FakeClient:
         return targets
 
     async def _drained(self) -> None:
-        """Wait until everything queued so far has been delivered (unless a callback asks)."""
-        if self._dispatcher is asyncio.current_task():
+        """Wait until everything queued so far has been delivered (unless a callback asks).
+
+        With no dispatcher running — a pass that never armed, or one the fake
+        never opened — there is nothing to wait for and waiting would never end:
+        this task delivers the queue itself, the way the client's teardown
+        becomes the dispatcher for its final events (transport §7.6), so
+        ``close()`` returns on every path the client returns on (§12.3).
+        """
+        dispatcher = self._dispatcher
+        if dispatcher is None or dispatcher.done():
+            await self._deliver_queued()
+            return
+        if dispatcher is asyncio.current_task():
             return
         await self._idle.wait()
 

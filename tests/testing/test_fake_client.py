@@ -22,6 +22,7 @@ from aioloxone import (
     LoxoneAuthError,
     LoxoneCommandRejected,
     LoxoneConnectionError,
+    LoxoneError,
     LoxoneLockedError,
     LoxoneOutOfServiceError,
     LoxoneProtocolError,
@@ -78,12 +79,23 @@ class Collector:
         return self.items
 
 
+#: How long a ``close()`` may take. A fake that waits for a delivery that can
+#: never arrive fails here instead of stopping the run (transport §7.6).
+CLOSE_TIMEOUT = 1.0
+
+
 async def _connected(**kwargs: Any) -> FakeClient:
     """Return a fake client that ran ``connect()`` and ``start_updates()`` (§12.3)."""
     client = FakeClient(**kwargs)
     await client.connect()
     await client.start_updates()
     return client
+
+
+async def _closes(client: FakeClient) -> None:
+    """Await ``close()`` under :data:`CLOSE_TIMEOUT`, so a hang fails the test that caused it."""
+    async with asyncio.timeout(CLOSE_TIMEOUT):
+        await client.close()
 
 
 def test_the_fake_client_is_the_session_contract() -> None:
@@ -203,7 +215,7 @@ async def test_close_is_awaited_and_latches() -> None:
     client = await _connected()
     connection = Collector()
     client.subscribe_connection(connection)
-    await client.close()
+    await _closes(client)
     assert client.state is ConnectionState.CLOSED
     assert connection.items == [ConnectionChanged(state=ConnectionState.CLOSED)]
     client.push(SWITCH_STATE_UUID, 1.0)
@@ -212,6 +224,62 @@ async def test_close_is_awaited_and_latches() -> None:
         await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
     await client.close()  # idempotent
     assert client.state is ConnectionState.CLOSED
+
+
+async def test_close_returns_on_a_session_that_never_connected() -> None:
+    """§12.3, transport §7.6: a fake that dialled nothing still closes, and ``CLOSED`` arrives.
+
+    The client's ``close()`` returns on this path too (measured: ``OK closed``),
+    and the flip reaches a subscriber registered before it — the config-flow path
+    a core test drives when it tears a session down before using it.
+    """
+    client = FakeClient()
+    connection = Collector()
+    client.subscribe_connection(connection)
+    await _closes(client)
+    assert client.state is ConnectionState.CLOSED
+    assert connection.items == [ConnectionChanged(state=ConnectionState.CLOSED)]
+
+
+async def test_close_returns_after_connect_without_arming_the_stream() -> None:
+    """§12.3: a pass that opened but never armed closes, and announces only ``CLOSED``.
+
+    ``start_updates()`` is not a precondition of ``close()``: the client returns
+    here without one (measured), and the two fakes deliver the same single flip.
+    """
+    client = FakeClient()
+    connection = Collector()
+    client.subscribe_connection(connection)
+    await client.connect()
+    await _closes(client)
+    assert client.state is ConnectionState.CLOSED
+    assert connection.items == [ConnectionChanged(state=ConnectionState.CLOSED)]
+
+
+async def test_close_returns_after_a_failed_attempt() -> None:
+    """§12.3, §12.4: an attempt that raised closes, and the stream carries only ``CLOSED``.
+
+    A retryable row and a fatal one both leave ``connect()`` by raising, and the
+    wire delivers no transition before ``close()`` on either — its ending is not
+    classified because the pass never opened (measured, §12.4). The ``CLOSED``
+    flip ``close()`` posts is delivered on both.
+    """
+    arms: tuple[dict[str, Any], ...] = (
+        {"fault": Fault.DROP_TCP, "route": "data/LoxAPP3.json"},
+        {"fault": Fault.HTTP_STATUS, "code": 423, "path": "jdev/cfg/apiKey"},
+        {"fault": Fault.CLOSE_4006},
+    )
+    for arm in arms:
+        client = FakeClient()
+        connection = Collector()
+        client.subscribe_connection(connection)
+        params = dict(arm)
+        client.inject(params.pop("fault"), **params)
+        with pytest.raises(LoxoneError):
+            await client.connect()
+        await _closes(client)
+        assert client.state is ConnectionState.CLOSED, arm
+        assert connection.items == [ConnectionChanged(state=ConnectionState.CLOSED)], arm
 
 
 async def test_reading_the_structure_before_connect_is_refused() -> None:

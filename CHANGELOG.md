@@ -26,7 +26,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   in-memory implementation of the public session surface — connect, structure,
   probe, `https_status`, the four subscription methods, `command`,
   `secured_command`, `start_updates`, an awaited `close` and the event stream —
-  with no socket and no crypto. It replaces the call that builds the session,
+  with no socket and no crypto. `close` returns, and delivers `CLOSED`, on every
+  path the client's does: a session that never connected, one that opened a pass
+  and never armed, one that armed, and one whose attempt raised. It replaces the
+  call that builds the session,
   not the class: it takes no host, user, password or token, and it is a
   `MiniserverSession`, not a `MiniserverClient`, so the field that holds it is
   annotated `MiniserverSession`. It serves the structure document the shipped
@@ -41,7 +44,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   the authenticated websocket — so `route=` naming it fires inside `connect()`
   while an `HTTP_STATUS` naming it never answers it. A fault the bootstrap
   requests meet fails the attempt, as it does on the wire: `connect()` raises
-  the row's error and no reconnect is counted, because no pass opened. A status
+  the row's error and no reconnect is counted, because no pass opened. Such an
+  ending is not announced either — no stream was armed to carry it — so a
+  subscriber registered before `connect()` receives the `CLOSED` flip of the
+  `close()` that follows and nothing before it, as it does against a device.
+  A status
   answering `fetch_file` or `sys_info` raises that status's own transport error
   and leaves the pass running. The probe record carries the `https_status`,
   `local` and `in_trust` values the constructor was given, and outlives
