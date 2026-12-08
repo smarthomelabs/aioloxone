@@ -24,6 +24,8 @@ from aioloxone.testing.structures import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import aiohttp
 
 #: Long enough for a loopback delivery to arrive, short enough to fail the run.
@@ -35,6 +37,7 @@ class Watcher:
 
     def __init__(self) -> None:
         self.states: dict[str, StateValue] = {}
+        self.state_deliveries: list[tuple[str, float | str]] = []
         self.events: list[Any] = []
         self.connection: list[ConnectionChanged] = []
         self._arrived = asyncio.Event()
@@ -44,6 +47,7 @@ class Watcher:
 
         def callback(value: StateValue) -> None:
             self.states[uuid] = value
+            self.state_deliveries.append((uuid, value.value))
             self._arrived.set()
 
         return callback
@@ -185,6 +189,62 @@ async def test_the_two_fakes_are_one_behaviour(client_session: aiohttp.ClientSes
     in_memory = await _run_against_the_fake_client()
     over_loopback = await _run_against_the_loopback(client_session)
     assert in_memory == over_loopback
+
+
+async def _observe_a_pre_arm_push(
+    client: Any, push: Callable[[str, float | str], None], *, arm: bool
+) -> dict[str, Any]:
+    """Push a value and a text before arming, then arm and close, and project what a subscriber sees.
+
+    Both fakes run with an empty device store, so the only deliveries the
+    projection can carry are the two pre-arm pushes.
+    """
+    watcher = Watcher()
+    client.subscribe(INFO_STATE_UUID, watcher.on_state(INFO_STATE_UUID))
+    client.subscribe(TEXT_STATE_UUID, watcher.on_state(TEXT_STATE_UUID))
+    client.subscribe_events(watcher.on_event)
+    client.subscribe_connection(watcher.on_connection)
+    await client.connect()
+    push(INFO_STATE_UUID, 21.5)
+    push(TEXT_STATE_UUID, "hello")
+    if arm:
+        await client.start_updates()
+        await watcher.until(lambda: {INFO_STATE_UUID, TEXT_STATE_UUID} <= set(watcher.states))
+    await client.close()
+    return {
+        "state_deliveries": list(watcher.state_deliveries),
+        "states": {uuid: (value.value, value.confirmed) for uuid, value in watcher.states.items()},
+        "text_event": [event.text for event in watcher.events if isinstance(event, TextStateEvent)],
+        "events": _event_projection(watcher.events),
+        "connection": [str(change.state) for change in watcher.connection],
+    }
+
+
+async def test_a_pre_arm_push_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
+    """§5.2, §12.4: a push before ``start_updates()`` waits in the device store — the arming tables deliver it once.
+
+    The wire delivers a pre-arm push with the initial tables at arming, and
+    delivers nothing on a pass that never arms; the fake queued the push
+    instead and flushed it at ``close()``, where the wire delivers nothing.
+    Both paths run against both fakes, so a divergence fails the comparison.
+    """
+    paths = ({"arm": True}, {"arm": False})
+    in_memory = []
+    for path in paths:
+        client = FakeClient(states={})
+        in_memory.append(await _observe_a_pre_arm_push(client, client.push, **path))
+    over_loopback = []
+    for path in paths:
+        async with run_harness(
+            client_session=client_session, config=FakeMiniserverConfig(seed=7, states={})
+        ) as harness:
+            over_loopback.append(await _observe_a_pre_arm_push(harness.session, harness.push, **path))
+    assert in_memory == over_loopback
+    assert in_memory[0]["state_deliveries"] == [(INFO_STATE_UUID, 21.5), (TEXT_STATE_UUID, "hello")]
+    assert in_memory[1]["state_deliveries"] == []
+    assert in_memory[0]["text_event"] == ["hello"]
+    assert in_memory[1]["text_event"] == []
+    assert [entry["connection"] for entry in in_memory] == [["connected", "closed"], ["closed"]]
 
 
 async def _routed_error(client: Any) -> str:
