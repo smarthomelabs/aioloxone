@@ -322,6 +322,7 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (`<built-in method index of str object at 0x…>`) instead of the value, and
   it now spells the value the caller passed.
   (Backlog L.5j.)
+
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
