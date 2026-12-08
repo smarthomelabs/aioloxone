@@ -386,8 +386,9 @@ def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
     gives it no behaviour, so this is the smallest reading of the name and it is
     reported as a spec gap [system.md §Message Center, BLOCKED item of the R.3
     report].  It refuses an empty entry uuid rather than minting an id that would
-    collide for every corrupt entry, and refuses an integer the interpreter cannot
-    spell rather than leaking the ``ValueError`` its spelling would raise
+    collide for every corrupt entry, and, when a namespace names the id, refuses an
+    integer the interpreter cannot spell rather than leaking the ``ValueError``
+    its spelling would raise
     [README §Arguments out of range].
     """
     if not entry_uuid:

@@ -318,8 +318,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - Decode-side readers no longer raise bare Python errors for hand-built
   numbers: a pool daytimer entry value beyond the float range names no cycle
   instead of raising `OverflowError`, an infinite minute of day covers no
-  window instead of raising `OverflowError`, a message-center issue id refuses
-  an entry uuid or namespace past the interpreter's integer-string limit with
+  window instead of raising `OverflowError`, a namespaced message-center issue
+  id refuses an entry uuid or namespace past the interpreter's integer-string limit with
   `argument_out_of_range` — the same word an empty uuid already used — and a
   `/jdev/cfg/api` reply that is such an integer reads as an unreadable reply
   and refuses with `not_an_object`. Every value that decoded before still

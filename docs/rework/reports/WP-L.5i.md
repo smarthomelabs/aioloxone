@@ -63,9 +63,10 @@ commit per site, no behaviour changed for any value that decoded before.
 - **Leak measured:** `parse_cfg_api(10**4300)` raised the same 4300-digit
   `ValueError`, this time from `str(whole)` inside `render_text`
   (`src/aioloxone/_reading.py`), reached through the reply-render one-liner.
-- **Change:** the render call is wrapped; `ValueError` means an integer the
-  interpreter cannot spell, which renders as no text — exactly what `render_text`
-  already does for every unreadable value. The empty text then meets the existing
+- **Change:** the render call is wrapped at this one call site; `ValueError` means
+  an integer the interpreter cannot spell, which this reader treats as no text,
+  the reading `render_text` gives every other unreadable value (`render_text`
+  itself still raises for it). The empty text then meets the existing
   `_object_from_text("")` refusal, so the reply answers `LoxoneProtocolError`
   reason `not_an_object` like every other non-object reply. No new raise site, no
   duplicated message.
@@ -123,6 +124,11 @@ and the CHANGELOG commit; the report commit follows them).
   `float(value).is_integer()` shape as site 1 and would leak the same
   `OverflowError` for a hand-built `10**400` entry value. It is not a named site
   of this work package, so it is left untouched and reported here instead.
+- `render_text` itself still raises `ValueError` for an integer past the
+  interpreter's limit; its other callers in `controls/system.py` (`_text_list`)
+  and `controls/energy.py` (`meter_format`, `_load_definition`,
+  `PowerUnit.outputs`, `_managed_load_definition`) are not named sites and are
+  left for a follow-up.
 - `transport/`, the root `__init__.py` and `docs/contract.md` were not touched
   (brief rule).
 - Signatures were not widened: the hand-built values are out-of-contract inputs;
