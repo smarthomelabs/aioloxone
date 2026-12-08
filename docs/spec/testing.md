@@ -674,14 +674,21 @@ write is recorded, an echo rule moves its state, and the read-back decides
 `VerifySpec` timeout passes, because a `Code 200` proves nothing (§5.2). A
 secured control is refused through `command()` and written through
 `secured_command()` with the device's visualisation password. `close()` latches,
-delivers `CLOSED` before it returns, and delivers nothing after it; `structure`,
-`snapshot()`, `stats`, `target`, `probe` and `https_status` read what the fake
+delivers `CLOSED` before it returns, and delivers nothing after it — on every
+path the client's `close()` returns on, which is not only an armed one: a
+session that never connected, one that opened a pass and never armed, one that
+armed, and one whose attempt raised all return, and each delivers the single
+`CLOSED` flip (§12.4). `structure`, `snapshot()`, `stats`, `target`, `probe`
+and `https_status` read what the fake
 knows, and nothing here sleeps on a socket. The probe record is the
 constructor's — `serial`, `version`, and the `https_status`/`local`/`in_trust`
 knobs — so a consumer of the probe's TLS and relay fields (the integration's
 certificate issue above all) is testable without a device; the fake learns no
-field it was not given, and, like the client, it keeps the record after the pass
-ends, so `https_status` still answers once `close()` returned.
+field it was not given, and, like the client, it keeps the record once the probe
+request answered — after `close()`, after a pass that never armed, and after an
+attempt a later fault failed — so `https_status` still answers once `close()`
+returned. An attempt whose probe itself failed answers `None`, as the client
+does.
 
 12.4 **Faults, and parity with the wire.** `inject` applies the row
 transport §7.4 gives the signal the fault carries — read from
@@ -722,19 +729,28 @@ wait out a back-off comes back at once; there is no token, so neither a
 on the plain route with `secured=True`, because it has no salt to hash; an
 `HTTP_STATUS` **without** `path=` acts on the pass at `inject`, which is its
 in-memory reading of "the HTTP phase of the pass", while one that names a
-request behaves as above; and an attempt that meets a fault announces less than
-the supervisor does — a fatal row still posts its `AUTH_REQUIRED` flip and its
-`AuthRequired` event, where the wire at that point has only closed the socket
-(its supervisor reaches the same ending on the next iteration), and a retryable
-one raises out of `connect()` without the `CLOSED` flip the wire posts. Three
-scenarios must produce the same observable projection against both fakes: connect,
-structure, a command, a push and a close; the routed close of `CLOSE_4003` on one
-write; and a fault naming the structure download armed before `connect()`, in all
-three ways — an `HTTP_STATUS` over `path=`, a socket fault and an `LL_CODE_*`
-over `route=`. The kit test asserts each equality
-(`tests/testing/test_fake_client_equivalence.py`), so a core test that patches
-the session in asserts what a transport test asserts on the wire
-[P — core plan row P.10].
+request behaves as above; and an attempt that meets a fault announces nothing,
+because no stream was armed for a flip to reach — a fatal row moves the fake to
+`AUTH_REQUIRED` without delivering its flip or its `AuthRequired` event, and a
+retryable one raises out of `connect()` leaving both fakes in `CONNECTING`. The
+wire delivers no transition on that path either (measured: nothing reaches a
+`subscribe_connection`/`subscribe_events` subscriber registered before
+`connect()`, for `DROP_TCP`, `CLOSE_4008`, `HTTP_STATUS 503` and the routed
+structure faults), so the one caller-visible difference the attempt leaves is
+the **state**: `AUTH_REQUIRED` on the fake, where the wire still reads
+`CONNECTING` for a fatal row — its supervisor would reach the same ending on the
+next iteration, and no iteration follows a `close()`. The `CLOSED` flip the
+teardown posts is delivered on both, on every close path. Three scenarios must
+produce the same observable projection against both fakes: connect, structure, a
+command, a push and a close; the routed close of `CLOSE_4003` on one write; and a
+fault naming the structure download armed before `connect()`, in all three ways —
+an `HTTP_STATUS` over `path=`, a socket fault and an `LL_CODE_*` over `route=`.
+The kit test asserts each equality
+(`tests/testing/test_fake_client_equivalence.py`), and with it the four close
+paths — never connected, a pass that never armed, an armed pass, and an attempt
+that raised — and the fatal attempt whose state difference it pins, so a core
+test that patches the session in asserts what a transport test asserts on the
+wire [P — core plan row P.10].
 
 ## Improvements (this layer, WP-R §5)
 
