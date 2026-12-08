@@ -591,6 +591,17 @@ def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
     return declared, names
 
 
+#: ``docs/provenance/interface/`` is repository evidence - the frozen API
+#: snapshots this package is compared against - and it does not ship in the
+#: sdist (WP-P.9, finding L-M9). In a checkout these run; in an extracted sdist
+#: they skip with a reason instead of failing on a missing file, so the archive's
+#: own suite stays green for a packager.
+_NEEDS_THE_SNAPSHOT = pytest.mark.skipif(
+    not _STUB.exists(), reason="the interface snapshots are repository evidence and do not ship in the sdist"
+)
+
+
+@_NEEDS_THE_SNAPSHOT
 def test_every_interface_name_exists() -> None:
     """The pinned snapshot names nothing that this lane dropped."""
     _, names = _stub_declarations(_STUB)
@@ -599,6 +610,7 @@ def test_every_interface_name_exists() -> None:
     assert missing == []
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_view_field_names_match_the_frozen_interface() -> None:
     """`interface_check.py` pins functions; the view field names are pinned here."""
     declared, _ = _stub_declarations(_STUB)
@@ -616,6 +628,7 @@ def test_view_field_names_match_the_frozen_interface() -> None:
     assert checked >= 4, "the schedule, the two views and the four control classes are checked"
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_no_public_name_beyond_the_snapshot() -> None:
     """Every public name this module defines is one the frozen snapshot declares.
 
@@ -641,6 +654,7 @@ def _stub_annotations(path: Path) -> dict[str, str]:
     }
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_module_annotations_match_the_snapshot() -> None:
     """A module-level constant keeps the snapshot's own annotation.
 

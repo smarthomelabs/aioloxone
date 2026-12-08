@@ -1,0 +1,39 @@
+WP-P.9 owner patch 59: the 0.2.0 version bump.
+
+``pyproject.toml`` ``[project] version`` and the project's own ``uv.lock`` entry
+move together: a lockfile whose project version disagrees with
+``pyproject.toml`` makes ``uv run --frozen`` (every gate, every workflow) refuse
+to run, so the two lines are one change. Nothing in ``uv.lock`` other than that
+entry depends on the version; no dependency changes, so no re-resolution is
+needed and ``uv lock`` should rewrite nothing else - run it once after applying
+to confirm the file is the resolver's own output.
+
+Release order after this: ``CHANGELOG.md``'s section (patch 60), then the tag
+``v0.2.0`` from the public repository, which ``release.yaml`` checks against
+this file. ``release.yaml`` also publishes ``aioloxone-0.2.0.tar.gz`` and
+``aioloxone-0.2.0-py3-none-any.whl`` and fails when either is missing, so the
+artefact names follow from this line.
+
+Both paths are owner-only, so this is delivered here and never applied by an
+agent. Base: ``main`` ``137717d``.
+
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -11,3 +11,3 @@
+ name = "aioloxone"
+-version = "0.1.0"
++version = "0.2.0"
+ description = "Async, typed client library for the Loxone Miniserver (pre-alpha: 0.0.1 is a placeholder that reserves the name)"
+diff --git a/uv.lock b/uv.lock
+--- a/uv.lock
++++ b/uv.lock
+@@ -141,7 +141,7 @@
+
+ [[package]]
+ name = "aioloxone"
+-version = "0.1.0"
++version = "0.2.0"
+ source = { editable = "." }
+ dependencies = [
+     { name = "aiohttp" },

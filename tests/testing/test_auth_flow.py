@@ -391,10 +391,12 @@ async def test_a_pre_auth_protected_command_is_refused_400(raw: Connect) -> None
         assert (await client.ll(line)).code == 400
 
 
-async def test_auth_mode_none_switches_the_gate_off(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+async def test_auth_mode_none_switches_the_gate_off(
+    raw: Connect, miniserver_client_session: aiohttp.ClientSession
+) -> None:
     client = await raw(auth_mode=AuthMode.NONE)
     assert (await client.ll(commands.loxappversion3())).code == 200
-    async with client_session.get(f"{client.fake.url}/jdev/sps/LoxAPPversion3") as response:
+    async with miniserver_client_session.get(f"{client.fake.url}/jdev/sps/LoxAPPversion3") as response:
         assert response.status == 200
         reply = parse_ll(await response.text())
     assert isinstance(reply, LLResponse)

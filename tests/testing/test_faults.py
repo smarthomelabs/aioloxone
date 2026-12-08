@@ -289,8 +289,8 @@ def test_every_fault_member_has_a_trigger_check() -> None:
 
 
 @pytest.mark.parametrize("fault", list(Fault), ids=[fault.value for fault in Fault])
-async def test_walk_every_fault(fault: Fault, raw: Connect, client_session: aiohttp.ClientSession) -> None:
-    await TRIGGERS[fault](raw, client_session)
+async def test_walk_every_fault(fault: Fault, raw: Connect, miniserver_client_session: aiohttp.ClientSession) -> None:
+    await TRIGGERS[fault](raw, miniserver_client_session)
 
 
 @pytest.mark.parametrize(
@@ -321,7 +321,7 @@ async def test_the_401_family_lives_in_knobs_not_faults() -> None:
 # -- §4.1a: route=, path=, the token-command target, re-arming (raw self-tests) -------------
 
 
-async def test_kit_fault_route(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+async def test_kit_fault_route(raw: Connect, miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-fault-route`` (K1): ``route=`` fires on the matching command; ``path=`` on the matching request."""
     client = await raw()
     await client.authenticate()
@@ -340,17 +340,17 @@ async def test_kit_fault_route(raw: Connect, client_session: aiohttp.ClientSessi
     assert (reply.code, reply.control) == (503, "data/LoxAPP3.json")
 
     fake.inject(Fault.LL_CODE_503, route="jdev/sps/LoxAPPversion3")  # over HTTP too: the LL envelope
-    async with client_session.get(f"{fake.url}/jdev/sps/io/x/on", headers=basic()) as response:
+    async with miniserver_client_session.get(f"{fake.url}/jdev/sps/io/x/on", headers=basic()) as response:
         untouched = parse_ll(await response.text())  # another HTTP route passes the armed fault by
     assert isinstance(untouched, LLResponse)
     assert untouched.code == 200
-    async with client_session.get(f"{fake.url}/jdev/sps/LoxAPPversion3") as response:
+    async with miniserver_client_session.get(f"{fake.url}/jdev/sps/LoxAPPversion3") as response:
         http_reply = parse_ll(await response.text())
     assert isinstance(http_reply, LLResponse)
     assert http_reply.code == 503
 
     fake.inject(Fault.HTTP_STATUS, code=503, path="/ws/rfc6455")
-    async with client_session.get(f"{fake.url}/jdev/cfg/apiKey") as response:
+    async with miniserver_client_session.get(f"{fake.url}/jdev/cfg/apiKey") as response:
         assert response.status == 200  # the probe still answers
     with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
         await raw(fake=fake)

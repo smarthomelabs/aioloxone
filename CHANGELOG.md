@@ -18,6 +18,19 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `aioloxone.contract.Structure`, or implemented that protocol itself, imports
   the class instead, and a `cast("Structure", session.structure)` is now
   redundant.
+- **The pytest plugin is opt-in.** Installing `aioloxone` no longer registers a
+  `pytest11` entry point. The fake Miniserver's fixtures used to load into every
+  pytest run on a machine that had the library installed — someone else's test
+  run, Home Assistant core's included — which is not a library's decision to
+  make. A suite that wants them names the module in its own `conftest.py`:
+  `pytest_plugins = ["aioloxone.testing.pytest_plugin"]`. That is the whole
+  setup; see `docs/testing/fake-miniserver.md`.
+- **The kit's session fixture is `miniserver_client_session`**, renamed from
+  `client_session`, with no alias: the old name shadowed a fixture a host suite
+  may well own (Home Assistant's harness publishes a `client_session`), and an
+  alias would shadow it again. A suite that requested or overrode the fixture
+  renames that fixture with it; `run_harness(client_session=…)` keeps its
+  keyword.
 
 ### Added (0.2.0)
 
@@ -91,6 +104,17 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (`aioloxone.controls.shading`) are in their module's `__all__`: they were
   public names a consumer could import, but a `from module import *` or a
   linter could not see them.
+- The test kit's async fixtures are declared with `pytest_asyncio.fixture`, so
+  they work in pytest-asyncio's default *strict* mode as well as in `auto`: the
+  mode a consuming suite picks is no longer the kit's business. The price of
+  opting in is one dependency the consumer already has to run an async suite.
+- The sdist ships a test suite that runs. The archive no longer carries the
+  lane-dispatch tests (`tests/r3/`, which drive this repository's own tooling
+  and cannot start without it), and the tests that read repository-only evidence
+  skip with a reason instead of failing on a missing file, so `pytest` from an
+  extracted archive is green for a packager. CI builds the sdist, extracts it
+  and runs that suite, and the release workflow runs the same content gate on
+  the artefacts it is about to publish.
 
 ### Security
 

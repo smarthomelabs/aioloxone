@@ -1096,6 +1096,19 @@ def _live_member(live_class: type, name: str) -> object | None:
     return cast("object", member)
 
 
+_SNAPSHOT_DIR = Path("docs/provenance/interface")
+
+#: ``docs/provenance/interface/`` is repository evidence - the frozen API
+#: snapshots this package is compared against - and it does not ship in the
+#: sdist (WP-P.9, finding L-M9). In a checkout these run; in an extracted sdist
+#: they skip with a reason instead of failing on a missing file, so the archive's
+#: own suite stays green for a packager.
+_NEEDS_THE_SNAPSHOT = pytest.mark.skipif(
+    not _SNAPSHOT_DIR.exists(), reason="the interface snapshots are repository evidence and do not ship in the sdist"
+)
+
+
+@_NEEDS_THE_SNAPSHOT
 def test_the_public_annotations_match_the_committed_snapshot() -> None:
     """The snapshot's annotations are compared, not only its names.
 
@@ -1112,6 +1125,7 @@ def test_the_public_annotations_match_the_committed_snapshot() -> None:
     assert not stale, f"ruled annotation delta no longer needed (snapshot regenerated?): {stale}"
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
     """Every ruled delta is implemented in the ruled shape, and the snapshot still lacks it.
 
@@ -1287,6 +1301,7 @@ AUTHORED___ALL___DELTA: frozenset[str] = frozenset(
 )
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
     """Every public name, field and signature in the snapshot exists here, in order.
 
@@ -1342,6 +1357,7 @@ def test_the_retired_structure_row_became_the_one_model_type() -> None:
     assert "Structure" in aioloxone.__all__
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_every_retired_snapshot_row_is_still_in_the_snapshot() -> None:
     """The owner's signal: once the snapshot drops the row, the entry here goes.
 
@@ -1354,6 +1370,7 @@ def test_every_retired_snapshot_row_is_still_in_the_snapshot() -> None:
     assert not stale, f"the snapshot no longer declares {stale}; drop them from AUTHORED_RETIRED_ROWS"
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_the_package_exports_the_snapshot_list_plus_the_ruled_delta() -> None:
     """``aioloxone.__all__`` holds the snapshot's list, and grows only as ruled."""
     tree = _snapshot_tree("__init__.pyi")

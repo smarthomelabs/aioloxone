@@ -19,9 +19,12 @@ from __future__ import annotations
 import ast
 import importlib.metadata
 import importlib.util
+import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from pathlib import Path
 from types import ModuleType
@@ -31,6 +34,10 @@ import pytest
 SRC_AILOXONE = Path(__file__).resolve().parents[1] / "src" / "aioloxone"
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: The patch that takes ``tests/r3/`` out of the sdist. ``pyproject.toml`` is an
+#: owner-only path, so while this is pending the archive still carries it.
+SDIST_INPUTS_PATCH = REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "61-p9-sdist-test-inputs.patch"
 
 
 def _load_script(*parts: str) -> ModuleType:
@@ -47,8 +54,23 @@ def _load_script(*parts: str) -> ModuleType:
     return module
 
 
-contents = _load_script("check_package_contents.py")
-citations = _load_script("provenance", "citations.py")
+def _contents() -> ModuleType:
+    """Load ``scripts/check_package_contents.py``: the release gate CI and the release run.
+
+    ``scripts/`` is repository tooling and does not ship in the sdist (finding
+    L-M9), so a packager running this suite from the extracted archive skips the
+    artefact checks with a reason instead of failing on a missing file.
+    """
+    if not (REPO_ROOT / "scripts" / "check_package_contents.py").is_file():
+        pytest.skip("scripts/ does not ship in the sdist: the content gate is repository tooling")
+    return _load_script("check_package_contents.py")
+
+
+def _citations() -> ModuleType:
+    """Load ``scripts/provenance/citations.py``, the term list the gate mirrors."""
+    if not (REPO_ROOT / "scripts" / "provenance" / "citations.py").is_file():
+        pytest.skip("scripts/ does not ship in the sdist: the citation lint is repository tooling")
+    return _load_script("provenance", "citations.py")
 
 
 def test_version_matches_distribution_metadata() -> None:
@@ -127,6 +149,7 @@ def test_built_artefacts_carry_no_repository_process_files(tmp_path: Path) -> No
     (``docs/rework/``, ``.github/workflows/ci.yaml``, the owner patches).
     """
     sdist, wheel = _build(tmp_path)
+    contents = _contents()
     report = contents.check(tmp_path)
     assert not report.offenders, "the release carries repository files:\n" + "\n".join(report.offenders)
     assert len(report.listing) == 2, "both artefacts must be listed, so an empty scan cannot look like a pass"
@@ -147,7 +170,7 @@ def test_sdist_still_ships_what_a_packager_needs(tmp_path: Path) -> None:
     the contract, the schemas and the library's own tests have to be in it.
     """
     sdist, _ = _build(tmp_path)
-    members = set(contents.archive_members(sdist))
+    members = set(_contents().archive_members(sdist))
     for required in (
         "src/aioloxone/__init__.py",
         "src/aioloxone/py.typed",
@@ -164,9 +187,67 @@ def test_sdist_still_ships_what_a_packager_needs(tmp_path: Path) -> None:
     assert any(path.startswith("docs/spec/") for path in members), "the specifications are not shipped"
 
 
+@pytest.mark.slow
+def test_the_extracted_sdist_runs_its_own_tests(tmp_path: Path) -> None:
+    """Finding L-M9: the archive a packager receives has to *run*, not just exist.
+
+    ``ci.yaml``'s ``sdist`` job does this with ``uv sync`` and a full run; this is
+    the local half, and it needs no network — the extracted tree's ``src`` goes on
+    ``PYTHONPATH`` and the interpreter is the one running this test. Collection is
+    the part that was broken (a shipped test imported ``tests/provenance/``, which
+    does not ship), so collection is asserted over the whole archive, and one
+    module is then run for real.
+
+    The input list is ``pyproject.toml``, an owner-only path, so the fix arrives as
+    ``61-p9-sdist-test-inputs.patch``. While that patch is pending the archive is
+    what this branch builds and collection still fails on ``tests/r3`` — the state
+    the patch removes, and the only reason this skips. A tree that carries the
+    directory in its sdist without a pending patch fails here.
+
+    Non-vacuous: drop ``/tests/r3`` from the ``exclude`` list (or make the skip
+    sticky) and the run after the patch fails on ``tests/provenance/git_env.py``.
+    """
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("this is an extracted sdist, not a checkout: there is nothing to build and compare against")
+    excludes = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]["sdist"][
+        "exclude"
+    ]
+    if "/tests/r3" not in excludes:
+        assert SDIST_INPUTS_PATCH.is_file(), (
+            f"the sdist still carries tests/r3 ({excludes}) and no delivered patch removes it (L-M9)"
+        )
+        pytest.skip("owner patch 61 is not applied yet: the archive still carries tests/r3, which cannot start")
+    sdist, _ = _build(tmp_path)
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    with tarfile.open(sdist) as tar:
+        tar.extractall(extracted, filter="data")
+    root = next(iter(extracted.glob("aioloxone-*"))).resolve()
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root / "src"), env.get("PYTHONPATH")]))
+
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "--no-cov", "-p", "no:cacheprovider", *arguments],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    collected = run("--collect-only")
+    assert collected.returncode == 0, collected.stdout + collected.stderr
+    assert re.search(r"\b(\d{4,}) tests collected", collected.stdout), collected.stdout[-2000:]
+    ran = run("tests/protocol/test_framing.py")
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert "passed" in ran.stdout, ran.stdout
+
+
 def test_content_gate_terms_are_the_citation_lint_terms() -> None:
     """A path hit is a *name* the citation lint flags: the two lists may not drift."""
-    assert contents.FORBIDDEN_TERMS == citations.TERMS
+    assert _contents().FORBIDDEN_TERMS == _citations().TERMS
 
 
 def test_content_gate_has_no_exception_left() -> None:
@@ -175,4 +256,4 @@ def test_content_gate_has_no_exception_left() -> None:
     A new entry is a new exception to the content gate: it needs its own reason
     in ``scripts/check_package_contents.py`` and a change to this test.
     """
-    assert contents.ALLOWED_UNTIL_R3 == {}
+    assert _contents().ALLOWED_UNTIL_R3 == {}

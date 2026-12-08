@@ -38,36 +38,37 @@ Three rules hold everywhere in this package:
 
 ## Using it
 
-Consumers get the fixtures through the `pytest11` entry point named
-`aioloxone`: install the package and these are fixtures.
+The fixtures are **opt-in**: installing the library registers no `pytest`
+plugin, so it cannot join a test run you did not invite it to (finding L-M19;
+until 0.2.0 it was a `pytest11` entry point). Name the module in your own
+`conftest.py`:
+
+```python
+# conftest.py
+pytest_plugins = ["aioloxone.testing.pytest_plugin"]
+```
 
 | Fixture | Gives |
 |---|---|
 | `fake_miniserver_config` | the config `fake_miniserver` starts with — override it in your module to steer one test |
 | `fake_miniserver` | a running fake on `127.0.0.1`, stopped on teardown |
 | `fake_miniserver_factory` | `await factory(config)` or `create(corpus=…)` for a second device; `stop(fake)` mid-test; everything it made is stopped on teardown |
-| `client_session` | the test's `aiohttp.ClientSession` (the one session the kit opens, and it is overridable) |
+| `miniserver_client_session` | the test's `aiohttp.ClientSession` (the one session the kit opens, and it is overridable). The kit's prefix is deliberate: your own `client_session` — Home Assistant's harness has one — is never shadowed |
 | `miniserver_harness` | a `MiniserverHarness`: the fake bound to a connected `aioloxone.transport.MiniserverClient`, already through `connect()` + `start_updates()` (testing §8.4) |
 
 The default config runs the authentication gate (`AuthMode.BASIC`), so a
 raw socket command outside the auth set is answered `400` and a
 protected HTTP read needs credentials.
 
-**First, the setup the fixtures need.** Every fixture in
-`aioloxone.testing.pytest_plugin` except `fake_miniserver_config` — that
-one is a plain synchronous fixture, so it runs in any mode — is an
-`async def` generator decorated with the plain `@pytest.fixture`, so it
-only runs when an async plugin is in **auto** mode. pytest-asyncio's
-default *strict* mode refuses such a fixture with `requested an async
-fixture 'fake_miniserver', with no plugin or hook that handled it`;
-whether it refuses, and the exact wording, depends on the pytest and
-pytest-asyncio versions in use. Add pytest-asyncio and the ini line this
-repository's own `pyproject.toml` carries:
-
-```toml
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-```
+**First, the setup the fixtures need.** `pytest` and `pytest-asyncio` are the
+two test dependencies the kit's fixtures use, and the fixture side needs no
+configuration: every async fixture in `aioloxone.testing.pytest_plugin` is
+declared with `pytest_asyncio.fixture`, so it runs in pytest-asyncio's default
+*strict* mode as well as in **auto** (before 0.2.0 it was a bare
+`@pytest.fixture` over an `async def`, which strict mode refused with
+`requested an async fixture 'fake_miniserver', with no plugin or hook that
+handled it`). Whether your own `async def test_…` functions need a marker or an
+`asyncio_mode` line is your suite's convention, not the kit's.
 
 A minimal honest test, using the synthetic uuids the kit exports (never
 invent one, and never a real device's):
@@ -117,12 +118,11 @@ second = await factory.create(corpus="tests/corpus/sample-minimal")
 await factory.aclose()       # stops everything the factory made
 ```
 
-The library's own suite deliberately does **not** load the plugin through
-the entry point (an entry-point plugin is imported before pytest-cov
-starts measuring, which would report the testing package as never
-executed): the root `conftest.py` declares
-`pytest_plugins = ["aioloxone.testing.pytest_plugin"]` and `addopts`
-carries `-p no:aioloxone`. Keep the two together.
+The library's own suite loads the plugin exactly the way a consumer does —
+`pytest_plugins = ["aioloxone.testing.pytest_plugin"]` in the root
+`conftest.py`, with no `pytest11` entry point anywhere. Naming it there is also
+what keeps the kit's coverage honest: the plugin is imported after pytest-cov
+starts measuring, so `src/aioloxone/testing/pytest_plugin.py` reads as executed.
 
 ## What it actually serves
 

@@ -250,13 +250,13 @@ async def make_fake() -> AsyncIterator[Callable[..., Awaitable[FakeMiniserver]]]
         await fake.stop()
 
 
-# ``client_session`` is the plugin's own fixture (testing §8.6): the kit's tests
+# ``miniserver_client_session`` is the plugin's own fixture (testing §8.6): the kit's tests
 # use it, so the shipped fixture is exercised rather than shadowed.
 
 
 @pytest.fixture
 async def raw(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
     make_fake: Callable[..., Awaitable[FakeMiniserver]],
 ) -> AsyncIterator[Callable[..., Awaitable[RawClient]]]:
     """Open raw clients against a fake (``fake=`` or built from the keyword config)."""
@@ -264,7 +264,7 @@ async def raw(
 
     async def connect(fake: FakeMiniserver | None = None, **config: Any) -> RawClient:
         target = fake if fake is not None else await make_fake(**config)
-        client = await RawClient(client_session, target).open()
+        client = await RawClient(miniserver_client_session, target).open()
         clients.append(client)
         return client
 

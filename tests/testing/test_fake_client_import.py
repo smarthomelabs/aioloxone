@@ -28,6 +28,8 @@ import sys
 from pathlib import Path
 from typing import Final, cast
 
+import pytest
+
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 
 #: What the fake client may not import: the transport's stack and the test runner's.
@@ -108,7 +110,8 @@ def test_the_fake_clients_own_import_graph_is_weightless(tmp_path: Path) -> None
     tree = _bare_kit_copy(tmp_path)
     program = f"import sys\nsys.path.insert(0, {str(tree)!r})\n{_PROGRAM_BARE}"
     report = _child(program, root=tmp_path)
-    assert str(report["origin"]).startswith(str(tree)), f"the child measured {report['origin']}, not the copy"
+    origin = Path(str(report["origin"])).resolve()
+    assert origin.is_relative_to(tree.resolve()), f"the child measured {origin}, not the copy"
     assert report["loaded"] == [], f"the fake client's import graph holds {report['loaded']}"
     assert report["foreign"] == [], f"the fake client imported a third-party module: {report['foreign']}"
     assert report["members"] == ["connect", "structure", "command", "push", "close"]
@@ -119,10 +122,15 @@ def test_importing_the_fake_adds_nothing_to_the_kit_import() -> None:
 
     The child reaches ``aioloxone`` through this checkout's editable install, so
     the run also asserts *which* tree it measured: without that, the copy test
-    below could pass while this one measured another checkout.
+    below could pass while this one measured another checkout. A packager who
+    runs this suite from an extracted sdist may have another ``aioloxone``
+    installed (finding L-M9), and there the question has no answer to give — the
+    paths are compared resolved, because this tree is often reached through one.
     """
     report = _child(_PROGRAM_KIT, root=REPO_ROOT)
-    assert str(report["origin"]).startswith(str(REPO_ROOT / "src")), f"the child measured {report['origin']}"
+    origin = Path(str(report["origin"])).resolve()
+    if not origin.is_relative_to((REPO_ROOT / "src").resolve()):
+        pytest.skip(f"the installed aioloxone is {origin}, not this tree: nothing to measure here")
     assert report["added"] == [], f"importing the fake client added {report['added']}"
     assert report["members"] == ["connect", "structure", "command", "push", "close"]
 

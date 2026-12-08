@@ -1,0 +1,41 @@
+WP-P.9 owner patch 58: project metadata a stranger can read (findings L-B2, A-m8).
+
+The 0.0.1 metadata was written to reserve the name and said so: the description
+called itself a placeholder and the classifier claimed ``2 - Pre-Alpha``. Both
+now describe what 0.2.0 is. ``3 - Alpha`` and not ``4 - Beta`` on purpose: the
+public API is still settling before 1.0 and a minor release may break it, which
+``CHANGELOG.md`` states first in its own section. ``Environment :: Console`` is
+the read-only CLI it ships; ``Python :: 3 :: Only`` is the 3.13 floor.
+
+No ``License ::`` classifier: ``license = "Apache-2.0"`` and ``license-files``
+are the PEP 639 form, and the licence classifiers are deprecated beside them.
+
+``pyproject.toml`` is an owner-only path, so this is delivered here and never
+applied by an agent. Base: ``main`` ``137717d``.
+
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -13,4 +13,4 @@
+-description = "Async, typed client library for the Loxone Miniserver (pre-alpha: 0.0.1 is a placeholder that reserves the name)"
++description = "Async, typed Python client for the Loxone Miniserver: protocol, transport, typed structure model and a push API on your own aiohttp session"
+ readme = "README.md"
+ requires-python = ">=3.13"
+ license = "Apache-2.0"
+@@ -18,10 +18,15 @@
+ authors = [{ name = "The aioloxone authors" }]
+ keywords = ["asyncio", "home-automation", "loxone", "miniserver"]
+ classifiers = [
+-    "Development Status :: 2 - Pre-Alpha",
++    # 0.x: the library is complete enough to build an integration on and the
++    # public API is still settling before 1.0, so a minor release may break it
++    # (CHANGELOG.md lists those first). Not a claim of stability: not 4 - Beta.
++    "Development Status :: 3 - Alpha",
++    "Environment :: Console",
+     "Framework :: AsyncIO",
+     "Intended Audience :: Developers",
+     "Operating System :: OS Independent",
++    "Programming Language :: Python :: 3 :: Only",
+     "Programming Language :: Python :: 3.13",
+     "Programming Language :: Python :: 3.14",
+     "Topic :: Home Automation",

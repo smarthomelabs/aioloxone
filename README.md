@@ -4,26 +4,57 @@ Async, typed Python client library for the Loxone Miniserver (Gen 1, Gen 2,
 Go, Compact): framing, authentication, a push API over the websocket, a typed
 structure model, and the client session your application owns.
 
-## Status: pre-alpha
+## What is in 0.2.0
 
-Version 0.0.1 on PyPI is a placeholder that reserves the name — **there is no
-functionality yet**. The library is being rebuilt work package by work
-package (see `docs/rework/prompts/`):
+The library, end to end: the sans-I/O protocol layer, the transport over your own
+`aiohttp.ClientSession` (supervisor, backoff, keepalive watchdog, close-code
+policy, secured-command queue, token persistence), the typed structure and
+control model, the fake Miniserver test kit with an in-memory `FakeClient`, and a
+read-only command line.
 
-| Work package | What lands |
-|---|---|
-| A.2 | Session contract (`docs/contract.md`) and the public API |
-| A.3 / A.4 | Sans-I/O framing, event tables, crypto and the auth/token state machine |
-| A.5 | Fake Miniserver test kit (`aioloxone.testing`) |
-| A.6 / A.7 | Transport over your `aiohttp.ClientSession`, supervisor, close-code policy |
-| A.8–A.12 | Typed structure model and controls |
-| A.15 / A.16 | Read-only CLI, recorder, conformance suite |
+The public API is still settling before 1.0, so a 0.x minor release can break it.
+[`CHANGELOG.md`](CHANGELOG.md) lists every breaking change first, with what to
+change.
 
 Requirements: Python ≥ 3.13. Runtime dependencies: `aiohttp` and
 `cryptography`, nothing else (see `docs/decisions/A.1-dependency-set.md`).
 
 The first consumer is the Home Assistant integration *Loxone Miniserver*
-(`loxone_miniserver`), which will contain no protocol code of its own.
+(`loxone_miniserver`), which contains no protocol code of its own.
+
+## Install
+
+```bash
+pip install aioloxone
+```
+
+## Testing against a fake Miniserver
+
+`aioloxone.testing` ships a fake Miniserver — a real loopback aiohttp device that
+performs the key exchange, the token machine, the secured commands, the binary
+tables and the faults — plus a harness that binds it to a client. Both are
+documented in [`docs/testing/fake-miniserver.md`](docs/testing/fake-miniserver.md),
+with the normative rules in `docs/spec/testing.md`.
+
+The fixtures are **opt-in**. Installing `aioloxone` registers no `pytest` plugin,
+so the library never joins a test run you did not invite it to; name the module
+in your own `conftest.py`:
+
+```python
+# conftest.py
+pytest_plugins = ["aioloxone.testing.pytest_plugin"]
+```
+
+| Fixture | Gives |
+|---|---|
+| `fake_miniserver_config` | the config `fake_miniserver` starts with; override it to steer one test |
+| `fake_miniserver` | a running fake on `127.0.0.1`, stopped on teardown |
+| `fake_miniserver_factory` | more devices, all stopped on teardown |
+| `miniserver_client_session` | the test's `aiohttp.ClientSession`, overridable, and the kit's prefix keeps your own `client_session` intact |
+| `miniserver_harness` | the fake bound to a connected client, already through `connect()` and `start_updates()` |
+
+The kit's async fixtures are declared with `pytest_asyncio.fixture`, so they work
+in pytest-asyncio's default *strict* mode as well as in `auto`.
 
 ## Command line
 

@@ -47,17 +47,17 @@ async def _session_frames(session: aiohttp.ClientSession, seed: int) -> tuple[li
         await fake.stop()
 
 
-async def test_one_seed_gives_byte_identical_frames(client_session: aiohttp.ClientSession) -> None:
-    first, fake_one = await _session_frames(client_session, 7)
-    second, fake_two = await _session_frames(client_session, 7)
+async def test_one_seed_gives_byte_identical_frames(miniserver_client_session: aiohttp.ClientSession) -> None:
+    first, fake_one = await _session_frames(miniserver_client_session, 7)
+    second, fake_two = await _session_frames(miniserver_client_session, 7)
     assert first == second
     assert fake_one.public_key_pem == fake_two.public_key_pem
     assert fake_one.issued_tokens == fake_two.issued_tokens
 
 
-async def test_another_seed_mints_other_values(client_session: aiohttp.ClientSession) -> None:
-    first, fake_one = await _session_frames(client_session, 7)
-    second, fake_two = await _session_frames(client_session, 8)
+async def test_another_seed_mints_other_values(miniserver_client_session: aiohttp.ClientSession) -> None:
+    first, fake_one = await _session_frames(miniserver_client_session, 7)
+    second, fake_two = await _session_frames(miniserver_client_session, 8)
     assert first != second
     assert fake_one.public_key_pem != fake_two.public_key_pem
     assert fake_one.issued_tokens != fake_two.issued_tokens

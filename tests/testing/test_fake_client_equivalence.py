@@ -138,10 +138,10 @@ async def _run_against_the_fake_client() -> dict[str, Any]:
     return projection
 
 
-async def _run_against_the_loopback(client_session: aiohttp.ClientSession) -> dict[str, Any]:
+async def _run_against_the_loopback(miniserver_client_session: aiohttp.ClientSession) -> dict[str, Any]:
     """Drive the same scenario against the loopback fake and the real client."""
     watcher = Watcher()
-    async with run_harness(client_session=client_session, config=FakeMiniserverConfig(seed=7)) as harness:
+    async with run_harness(client_session=miniserver_client_session, config=FakeMiniserverConfig(seed=7)) as harness:
         client = harness.session
         client.subscribe_events(watcher.on_event)
         client.subscribe_connection(watcher.on_connection)
@@ -180,10 +180,10 @@ async def _run_against_the_loopback(client_session: aiohttp.ClientSession) -> di
     return projection
 
 
-async def test_the_two_fakes_are_one_behaviour(client_session: aiohttp.ClientSession) -> None:
+async def test_the_two_fakes_are_one_behaviour(miniserver_client_session: aiohttp.ClientSession) -> None:
     """§12.4: one scenario, two fakes, one set of observable results."""
     in_memory = await _run_against_the_fake_client()
-    over_loopback = await _run_against_the_loopback(client_session)
+    over_loopback = await _run_against_the_loopback(miniserver_client_session)
     assert in_memory == over_loopback
 
 
@@ -225,10 +225,10 @@ async def _run_routed_against_the_fake_client() -> dict[str, Any]:
     return _routed_projection(client, watcher, client.sent, error)
 
 
-async def _run_routed_against_the_loopback(client_session: aiohttp.ClientSession) -> dict[str, Any]:
+async def _run_routed_against_the_loopback(miniserver_client_session: aiohttp.ClientSession) -> dict[str, Any]:
     """The same routed close against the loopback fake, driven by the real client."""
     watcher = Watcher()
-    async with run_harness(client_session=client_session, config=FakeMiniserverConfig(seed=7)) as harness:
+    async with run_harness(client_session=miniserver_client_session, config=FakeMiniserverConfig(seed=7)) as harness:
         client = harness.session
         client.subscribe_events(watcher.on_event)
         client.subscribe_connection(watcher.on_connection)
@@ -243,7 +243,7 @@ async def _run_routed_against_the_loopback(client_session: aiohttp.ClientSession
         return _routed_projection(client, watcher, harness.sent, error)
 
 
-async def test_a_routed_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
+async def test_a_routed_close_is_one_behaviour_on_both_fakes(miniserver_client_session: aiohttp.ClientSession) -> None:
     """§4.1a, §12.4: ``route=`` on a socket fault ends the pass on that write in either fake.
 
     The projection inherits only the two §12.2 exclusions — the writes, because
@@ -255,7 +255,7 @@ async def test_a_routed_close_is_one_behaviour_on_both_fakes(client_session: aio
     the wire for the same reason.
     """
     in_memory = await _run_routed_against_the_fake_client()
-    over_loopback = await _run_routed_against_the_loopback(client_session)
+    over_loopback = await _run_routed_against_the_loopback(miniserver_client_session)
     assert in_memory == over_loopback
     assert in_memory["error"] == "LoxoneUserBlockedError"
 
@@ -285,7 +285,7 @@ async def _bootstrap_observation(client: Any, inject: Any, arm: dict[str, Any]) 
 
 
 async def test_a_fault_naming_the_structure_is_one_behaviour_on_both_fakes(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
 ) -> None:
     """§12.4: the structure download is a websocket request in either fake.
 
@@ -302,7 +302,9 @@ async def test_a_fault_naming_the_structure_is_one_behaviour_on_both_fakes(
         in_memory.append(await _bootstrap_observation(client, client.inject, arm))
     over_loopback = []
     for arm in _STRUCTURE_ARMS:
-        async with run_harness(client_session=client_session, config=FakeMiniserverConfig(seed=7)) as harness:
+        async with run_harness(
+            client_session=miniserver_client_session, config=FakeMiniserverConfig(seed=7)
+        ) as harness:
             over_loopback.append(await _bootstrap_observation(harness.session, harness.inject, arm))
     assert in_memory == over_loopback
     assert [entry["error"] for entry in in_memory] == ["returned", "LoxoneConnectionError", "LoxoneConnectionError"]
@@ -392,7 +394,7 @@ async def _observe_the_close(client: Any, inject: Any, path: dict[str, Any]) -> 
     }
 
 
-async def test_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
+async def test_close_is_one_behaviour_on_both_fakes(miniserver_client_session: aiohttp.ClientSession) -> None:
     """§12.3, B1: ``close()`` returns and delivers the same ``CLOSED`` flip on every close path.
 
     The four paths a core test drives — never connected, a pass that never
@@ -412,7 +414,7 @@ async def test_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.Clie
     over_loopback = []
     for path in _CLOSE_PATHS:
         async with run_harness(
-            client_session=client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
+            client_session=miniserver_client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
         ) as harness:
             over_loopback.append(await _observe_the_close(harness.session, harness.inject, path))
     assert in_memory == over_loopback
@@ -437,7 +439,7 @@ _FATAL_AT_CONNECT: tuple[dict[str, Any], ...] = (
 
 
 async def test_the_fatal_attempt_state_is_the_one_documented_difference(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
 ) -> None:
     """§12.4, m3: a fatal row met at ``connect()`` leaves the fake in ``AUTH_REQUIRED``, the wire in ``CONNECTING``.
 
@@ -455,7 +457,7 @@ async def test_the_fatal_attempt_state_is_the_one_documented_difference(
     over_loopback = []
     for arm in _FATAL_AT_CONNECT:
         async with run_harness(
-            client_session=client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
+            client_session=miniserver_client_session, config=FakeMiniserverConfig(seed=7, https_status=2)
         ) as harness:
             over_loopback.append(
                 await _observe_the_close(harness.session, harness.inject, {"connect": True, "arm": False, **arm})
