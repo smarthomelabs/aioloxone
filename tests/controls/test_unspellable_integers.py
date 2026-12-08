@@ -202,3 +202,19 @@ def test_a_substituted_value_reads_as_a_sentence() -> None:
     assert _refusal_message(lambda: totals_command("nope")).startswith(
         "unknown EnergyFlowMonitor view ('nope'), expected one of ["
     )
+
+
+def test_the_digit_limit_threshold_is_built_once_per_limit() -> None:
+    """The shared gate compares against one cached ``10**limit`` (review L.5h minor 5).
+
+    Building that integer inside every call was the whole cost the int branch
+    of the shared gate added — 58 µs a command that carries an integer id.
+    Identity is the observable that says the exponentiation ran once: two
+    separately built integers of 4301 digits are never the same object.
+    """
+    from aioloxone.controls._shared import _digit_limit_threshold
+
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    assert _digit_limit_threshold(limit) is _digit_limit_threshold(limit)

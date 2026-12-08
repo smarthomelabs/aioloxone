@@ -55,6 +55,7 @@ decoders never depend on another family's list.
 
 from __future__ import annotations
 
+import functools
 import sys
 
 from aioloxone._reading import as_number, as_whole_number, instant_number
@@ -197,6 +198,23 @@ def _command_number(value: object) -> float:
     return number
 
 
+@functools.cache
+def _digit_limit_threshold(limit: int) -> int:
+    """Return ``10**limit``, the shortest integer the interpreter cannot spell.
+
+    Both the gate that refuses such an integer and :func:`_spellable` compare
+    a value against it, and building it costs an exponentiation of ``limit + 1``
+    digits on every call — 58 µs of a command that carries an integer id, and
+    the only measurable cost the L.5h changes add (review L.5h minor 5).  The
+    limit itself is mutable (``sys.set_int_max_str_digits``), so the value is
+    cached per limit rather than read once at import.
+    """
+    # ``int.__pow__`` answers Any (a negative exponent is a float), so the type
+    # of the threshold is stated here rather than inferred.
+    threshold: int = 10**limit
+    return threshold
+
+
 def _refuse_unspellable_integer(value: object) -> None:
     """Refuse an integer the interpreter cannot spell, in either sign.
 
@@ -208,7 +226,7 @@ def _refuse_unspellable_integer(value: object) -> None:
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
-        if limit and abs(value) >= 10**limit:
+        if limit and abs(value) >= _digit_limit_threshold(limit):
             msg = "an integer argument longer than the interpreter's integer-string limit"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
@@ -220,11 +238,13 @@ def _spellable(value: object) -> str:
     raises a bare ``ValueError``, so a refusal message never spells one: it
     names the value by its digit count and, when it is negative, by the sign
     in words rather than as a prefix on the same sentence, and spells anything
-    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).
+    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).  The
+    threshold it compares against is built once per limit
+    (:func:`_digit_limit_threshold`).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
-        if limit and abs(value) >= 10**limit:
+        if limit and abs(value) >= _digit_limit_threshold(limit):
             name = "a negative integer" if value < 0 else "an integer"
             return f"{name} of more than {limit} digits"
     return repr(value)
