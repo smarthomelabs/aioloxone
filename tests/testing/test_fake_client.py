@@ -610,6 +610,24 @@ async def test_a_retryable_fault_armed_before_the_pass_fails_the_attempt() -> No
     assert client.state is ConnectionState.CONNECTING
 
 
+async def test_a_retryable_fault_on_a_pass_that_never_armed_is_no_transition() -> None:
+    """transport §1.4: before the first ``CONNECTED`` a retryable flip reads as ``CONNECTING``.
+
+    The pass opened but the stream is not armed yet, so ``RECONNECTING`` is no
+    transition a consumer may see: the session is still ``CONNECTING`` until the
+    pass arrives.
+    """
+    client = FakeClient()
+    connection = Collector()
+    client.subscribe_connection(connection)
+    await client.connect()
+    client.inject(Fault.DROP_TCP)
+    assert client.stats.reconnects == 1
+    assert client.state is ConnectionState.CONNECTING
+    await client.start_updates()
+    assert connection.items == [ConnectionChanged(state=ConnectionState.CONNECTED)]
+
+
 async def test_a_slots_fault_announces_the_event_and_keeps_trying() -> None:
     """§4.2: close 4008 is the ``SlotsExhausted`` row, once per outage."""
     client = await _connected()
@@ -787,6 +805,16 @@ async def test_a_status_fault_met_at_connect_raises_instead_of_reconnecting() ->
             await client.connect()
         assert client.stats.reconnects == 0, params
         assert client.state is ConnectionState.CONNECTING, params
+
+
+async def test_a_fatal_status_met_at_connect_ends_the_session() -> None:
+    """§12.4, §3.6: a 423 answering the probe is the user-disabled row, and the pass never opens."""
+    client = FakeClient()
+    client.inject(Fault.HTTP_STATUS, code=423, path="jdev/cfg/apiKey")
+    with pytest.raises(LoxoneUserDisabledError):
+        await client.connect()
+    assert client.stats.reconnects == 0
+    assert client.state is ConnectionState.AUTH_REQUIRED  # the row's ending, announced at once
 
 
 async def test_a_status_fault_naming_a_file_fires_on_that_fetch() -> None:

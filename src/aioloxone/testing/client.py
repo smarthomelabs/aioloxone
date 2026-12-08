@@ -962,13 +962,16 @@ class FakeClient:
 
         The wire client waits out a back-off; the fake has nothing to wait for,
         so the two flips are delivered in order in one tick. The reason and the
-        close code ride the ``RECONNECTING`` flip, where §7.4 puts them.
+        close code ride the ``RECONNECTING`` flip, where §7.4 puts them. A pass
+        that never armed comes back to ``CONNECTING`` and no further: ``CONNECTED``
+        is what arming announces (transport §1.4, §3.7 step 3), never a reconnect.
         """
         if not self._connected:
             return
         self._reconnects += 1
         self._set_state(ConnectionState.RECONNECTING, reason=reason, close_code=close_code)
-        self._set_state(ConnectionState.CONNECTED)
+        if self._ever_connected:
+            self._set_state(ConnectionState.CONNECTED)
 
     def _spend(self, fault: Fault) -> None:
         """Count one firing off; the fault is disarmed when its count runs out (§4.1).
