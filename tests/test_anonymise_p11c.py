@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -559,6 +560,12 @@ _BASE = house()
 @example(path=[], key="zqxK1", value="zqx://a")
 @example(path=[], key="zqxK2", value="qqq://7:8080/api")
 @example(path=[], key="zqxK3", value="z://0")
+# WP-L.5n: the forms the L.5l review left open — a scheme glued to a word character
+# (the pattern must not anchor the scheme to a word boundary) and a scheme longer
+# than the 16 characters RFC 3986 §3.1 sets no limit on.
+@example(path=[], key="zqxK4", value="x_http://nas.synthetica.lan")
+@example(path=[], key="zqxK5", value="1z://nas.synthetica.lan")
+@example(path=[], key="zqxK6", value="abcdefghijklmnopq://nas.synthetica.lan")
 def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
     path: list[int], key: str, value: object
 ) -> None:
@@ -575,25 +582,37 @@ def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
 
 
 #: Every ``scheme://host`` form of the pinned example and its neighbours, with the host
-#: each one must keep as an original: the whole URL leaves the output, and the host alone
-#: is a needle that reads its own name — never a year, and never hidden by a root dot.
+#: each one must keep as an original and whether the address field keeps the scheme:
+#: the whole URL leaves the output, and the host alone is a needle that reads its own
+#: name — never a year, and never hidden by a root dot. The next three are WP-L.5n: a
+#: scheme glued to a word character (the old ``\b`` let these through, in both
+#: spellings) and a scheme of 17 letters (the old ``{0,15}`` capped a scheme at 16
+#: characters; RFC 3986 §3.1 sets no limit). The ``x_http`` spelling glued to an
+#: underscore is the one form whose scrubbed value is not itself one registered
+#: pseudonym (the ``x_`` stays outside the URL match), so review L.5n B1
+#: replaces that field whole.
 URL_FORMS = [
-    ("zqx://0", "0"),
-    ("zqx://a", "a"),
-    ("qqq://7:8080/api", "7"),
-    ("z://0", "0"),
-    ("zqx://nas.synthetica.lan", "nas.synthetica.lan"),
-    ("zqx://nas.synthetica.lan:8080/x", "nas.synthetica.lan"),
-    ("zqx://user@nas.synthetica.lan:8080/x?q=1", "nas.synthetica.lan"),
-    ("zqx://nas.synthetica.lan#frag", "nas.synthetica.lan"),
-    ("zqx://nas.synthetica.lan./x", "nas.synthetica.lan"),
-    ("zqx://[2001:db8::1]:80/x", "2001:db8::1"),
-    ("zqx://2001:db8::1/x", "2001:db8::1"),
+    ("zqx://0", "0", True),
+    ("zqx://a", "a", True),
+    ("qqq://7:8080/api", "7", True),
+    ("z://0", "0", True),
+    ("zqx://nas.synthetica.lan", "nas.synthetica.lan", True),
+    ("zqx://nas.synthetica.lan:8080/x", "nas.synthetica.lan", True),
+    ("zqx://user@nas.synthetica.lan:8080/x?q=1", "nas.synthetica.lan", True),
+    ("zqx://nas.synthetica.lan#frag", "nas.synthetica.lan", True),
+    ("zqx://nas.synthetica.lan./x", "nas.synthetica.lan", True),
+    ("zqx://[2001:db8::1]:80/x", "2001:db8::1", True),
+    ("zqx://2001:db8::1/x", "2001:db8::1", True),
+    ("x_http://nas.synthetica.lan", "nas.synthetica.lan", False),
+    ("1z://nas.synthetica.lan", "nas.synthetica.lan", True),
+    ("abcdefghijklmnopq://nas.synthetica.lan", "nas.synthetica.lan", True),
 ]
 
 
-@pytest.mark.parametrize(("value", "host"), URL_FORMS)
-def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(value: str, host: str) -> None:
+@pytest.mark.parametrize(("value", "host", "keeps_scheme"), URL_FORMS)
+def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(
+    value: str, host: str, *, keeps_scheme: bool
+) -> None:
     # ``msInfo.localUrl`` is a documented address field (SR-7.5) and the one place the
     # rewritten structure keeps a scrubbed URL, so the replacement itself is what is
     # asserted here: an undocumented key would drop the value without scrubbing it.
@@ -605,7 +624,7 @@ def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(value: st
     scheme = value.split("://", 1)[0].lower()
 
     assert isinstance(written, str)
-    assert written.startswith(f"{scheme}://host-")
+    assert written.startswith(f"{scheme}://host-" if keeps_scheme else "host-")
     assert written.endswith(".example.invalid")
     assert value not in json.dumps(out, ensure_ascii=False)
     anonymiser.self_check(out)
@@ -630,3 +649,193 @@ def test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet() -> N
     with pytest.raises(AnonymiserLeakError) as caught:
         anonymiser.self_check({"note": "the host 2001:db8::1 again"})
     assert caught.value.hits == {"host": 1}
+
+
+#: URL-like forms with no plain ``://`` and the host each one must lose (WP-L.5n
+#: item 3 and review L.5n M1 / minors 1 and 2): protocol-relative references, UNC
+#: paths (with the Windows long-path prefixes and a mixed share separator),
+#: percent-encoded and half-encoded ``://`` (either hex case), and an authority
+#: written only in encoded form. All values synthetic.
+SCHEMELESS_FORMS = [
+    ("//nas.synthetica.lan/x", "nas.synthetica.lan"),
+    ('src="//cdn.synthetica.lan/a.js"', "cdn.synthetica.lan"),
+    ("\\\\nas.synthetica.lan\\share", "nas.synthetica.lan"),
+    ("smb:\\\\nasbox\\share", "nasbox"),
+    ("http%3A%2F%2Fnas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3a%2f%2fnas.synthetica.lan%2Fx", "nas.synthetica.lan"),
+    # review L.5n M1: after a written %3A%2F%2F the whole encoded authority is
+    # an URL — no dot required, %40 user info and %3A port included.
+    ("http%3A%2F%2Fnasbox%2Fx", "nasbox"),
+    ("http%3A%2F%2Fnasbox%3A8080", "nasbox"),
+    ("http%3A%2F%2Fuser%40nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3A%2F%2Fuser%3Apw%40nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3A%2F%2Fnas%2Esynth%2Elan", "nas%2Esynth%2Elan"),
+    # half-encoded :// (one of the two halves encoded)
+    ("http%3A//nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http:%2F%2Fnas.synthetica.lan", "nas.synthetica.lan"),
+    # review L.5n minor 1: a host may start with a digit or an underscore and
+    # may spell a non-ASCII name (RFC 1123, IDN).
+    ("//1nas.synthetica.lan/x", "1nas.synthetica.lan"),
+    ("//_svc.synthetica.lan", "_svc.synthetica.lan"),
+    ("//nås.synthetica.lan/x", "nås.synthetica.lan"),
+    ("\\\\1nasbox\\share", "1nasbox"),
+    ("\\\\?\\UNC\\nasbox\\share", "nasbox"),
+    ("\\\\nasbox/share", "nasbox"),
+    # review L.5n minor 2: a colon the scheme rule did not consume
+    ("://nas.synthetica.lan/x", "nas.synthetica.lan"),
+]
+
+
+@pytest.mark.parametrize(("value", "host"), SCHEMELESS_FORMS)
+def test_l5n_a_url_like_form_without_a_scheme_loses_its_host(value: str, host: str) -> None:
+    # The documented address field again for the structure row, plus the two other
+    # ways such a value leaves a recording: as scrubbed free text and nested in a
+    # JSON string inside a text frame (the frame path parses the JSON first, so the
+    # host must die inside the string value, not only in the raw frame text).
+    anonymiser = Anonymiser(1)
+    document = house()
+    document["msInfo"]["localUrl"] = value
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out, ensure_ascii=False)
+    frame = anonymiser.frame(json.dumps({"LL": {"control": "jdev/sps/keep", "value": value}}))
+    scrubbed = anonymiser.scrub_text(value)
+
+    assert host not in text
+    assert isinstance(frame, str)
+    assert host not in json.loads(frame)["LL"]["value"]
+    assert host not in scrubbed
+    anonymiser.self_check(out, frame)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"kept {host}"})
+    assert "host" in caught.value.hits
+
+
+#: Ordinary values the L.5l review lists as must-not-change, plus the neighbours of
+#: each new pattern: a lone ``//`` comment, a slash pair glued into a word, a Windows
+#: path with one backslash, a bare server name without a share, ratios and versions,
+#: and the all-digit and encoded look-alikes of the review L.5n patterns.
+ORDINARY_URL_NEIGHBOURS = [
+    "12:30",
+    "07:50:12",
+    "16:9",
+    "the ratio a:b is 2:1",
+    "C:\\x",
+    "C:\\Users\\synth\\note.txt",
+    "1.2.3",
+    "Note: buy milk",
+    "// this is a comment",
+    "//fixme later",
+    "a//b",
+    "end//start",
+    "4711 W",
+    "21.5 °C",
+    "\\\\nasbox",
+    "//1.2.3",
+    "//etc/passwd",
+    "see :// later",
+    "std::vector",
+    "\\\\.\\pipe\\synth",
+    "\\\\wsl$\\synth\\x",
+    "\\\\?\\C:\\synth",
+    "50%2F50",
+    "%3A%2F%2F alone",
+]
+
+
+@pytest.mark.parametrize("text", ORDINARY_URL_NEIGHBOURS)
+def test_l5n_ordinary_values_survive_every_url_rule(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    assert anonymiser.scrub_text(text) == text
+    frame = anonymiser.frame(json.dumps({"LL": {"control": "jdev/sps/keep", "value": text}}))
+    assert isinstance(frame, str)
+    assert json.loads(frame)["LL"]["value"] == text
+    anonymiser.self_check({"note": text}, frame)
+
+
+#: URL-like forms the rewrite still leaves alone — every one a documented limit in
+#: the module docstring, pinned so a future change notices when one starts to
+#: match (or stops to). A single-label ``//printer/jobs`` and an all-digit first
+#: label have the shape of a ``//`` comment; ``1://`` puts only digits before
+#: the colon, where a host after a letter-led scheme is taken by ``_URL``; a
+#: ``\\server`` without its share and a ``scheme:/host`` with one slash are the
+#: shapes the rules give up on purpose; double-encoding writes no ``%3A%2F%2F``.
+DOCUMENTED_LIMIT_FORMS = [
+    "//printer/jobs",
+    "//1.2 upgrade",
+    "1://nas.synthetica.lan",
+    "\\\\nasbox",
+    "scheme:/nas.synthetica.lan",
+    "%253A%252F%252Fnas.synthetica.lan",
+]
+
+
+@pytest.mark.parametrize("text", DOCUMENTED_LIMIT_FORMS)
+def test_l5n2_documented_limits_stay_ordinary(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    assert anonymiser.scrub_text(text) == text
+    anonymiser.self_check({"note": text})
+
+
+def test_l5n3_a_scheme_less_reference_keeps_its_user_as_a_documented_limit() -> None:
+    # Review L.5n minor 4, pinned as a documented limit (module docstring): in
+    # a scheme-less "//user:pw@host" reference the e-mail rule rewrites
+    # "pw@host" as an address, so the password and the host die and the user
+    # before the colon survives. Closing it fully would run the scheme-less
+    # rules before the e-mail rule and change every e-mail value.
+    anonymiser = Anonymiser(1)
+    value = "//user:pw@nas.synthetica.lan/x"
+
+    out = anonymiser.scrub_text(value)
+
+    assert re.fullmatch(r"//user:user-[0-9a-f]{6}@example\.invalid/x", out), out
+    anonymiser.self_check({"note": out})
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check({"note": value})
+
+
+def test_l5n_a_plain_url_keeps_its_scrubbed_shape() -> None:
+    # A value v6 already scrubbed must still be a scrubbed URL of the same shape:
+    # the relaxation of ``_URL`` adds matches, it takes none away (fuzzed over the
+    # old pattern; see the WP-L.5n report).
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.scrub_text("http://10.77.0.43:80")
+
+    assert out.startswith("http://host-")
+    assert out.endswith(".example.invalid")
+
+
+#: Address values the patterns only *partly* scrub (review L.5n B1): the rows of
+#: that review's B1 table. On main the rewritten value carried an unrecognised
+#: host, the self-check saw an unsettled leaf and the recording was refused; the
+#: ``_keep(scrubbed)`` hunk on the reviewed head settled such a value and wrote
+#: it with a clean check. The rewrite must instead replace the field whole.
+PARTLY_SCRUBBED_ADDRESSES = [
+    ("nasbox.home.lan 10.0.0.5", "10.0.0.5"),
+    ("10.0.0.5 via secret-router", "10.0.0.5"),
+    ("http://10.0.0.5 nasbox.home.lan", "10.0.0.5"),
+]
+
+
+@pytest.mark.parametrize(("value", "needle"), PARTLY_SCRUBBED_ADDRESSES)
+def test_l5n2_a_partly_scrubbed_address_is_replaced_whole(value: str, needle: str) -> None:
+    # Whole replacement (one host pseudonym, nothing of the value kept) or a
+    # refusal — a partly scrubbed value settled by the rewrite is the privacy
+    # regression this test closes.
+    anonymiser = Anonymiser(1)
+    document = house()
+    document["msInfo"]["localUrl"] = value
+
+    out = anonymiser.structure(document)
+    written = out["msInfo"]["localUrl"]
+
+    assert isinstance(written, str)
+    assert re.fullmatch(r"host-[0-9a-f]{6}\.example\.invalid", written), written
+    assert value not in json.dumps(out, ensure_ascii=False)
+    anonymiser.self_check(out)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"the address was {needle} before"})
+    assert "ip" in caught.value.hits

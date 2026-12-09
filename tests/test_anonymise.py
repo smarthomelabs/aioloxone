@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1265,8 +1266,12 @@ def test_p11a_an_unknown_section_is_dropped_whole() -> None:
     text = json.dumps(out)
 
     assert "installer" not in out
-    for original in ("Anna Pieters", "2019", "32475123456", "since"):
+    for original in ("Anna Pieters", "32475123456", "since"):
         assert original not in text
+    # The year is searched as its own number: a bare substring reads any room
+    # pseudonym whose digest happens to open with the same digits (WP-L.5n: the
+    # version-7 key put 201963 in one of them).
+    assert re.search(r"(?<!\d)2019(?!\d)", text) is None
     assert sorted(out) == sorted(key for key in document if key in DOCUMENTED_SECTIONS)
     anonymiser.self_check(out)
 
@@ -1646,3 +1651,53 @@ def test_p11b_numbers_that_cannot_be_a_coordinate_are_not_one(text: str) -> None
 
     assert anonymiser.scrub_text(text) == text
     anonymiser.self_check({"note": text})
+
+
+#: A 200 kB token-like run for the linear-time guard (review L.5n B2): the
+#: first is one unbroken run of scheme characters with no ``://`` anywhere (the
+#: shape ``_URL`` must not rescan from every position), the second base64
+#: alphabet with its ``/`` and ``=`` breaks. On the reviewed head, which had
+#: dropped the run-start anchor, 160 kB of the first shape took ~22 s.
+LONG_SCHEME_RUNS = [
+    ("Ab3+" * 50_000),
+    ("aB3d/9xQ+Lm2=" * 20_000)[:200_000],
+]
+
+
+@pytest.mark.parametrize("text", LONG_SCHEME_RUNS)
+def test_l5n2_scrubbing_a_long_token_like_run_stays_linear(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    started = time.perf_counter()
+    out = anonymiser.scrub_text(text)
+    elapsed = time.perf_counter() - started
+
+    assert out == text  # a run without "://" holds no URL: nothing is scrubbed
+    assert elapsed < 1.0, f"scrubbing {len(text)} characters took {elapsed:.2f} s"
+
+
+#: The two percent-encoded shapes of review L.5n N1, about 400 kB each: the
+#: first is a written ``%3A%2F%2F`` followed by a token-like run that holds no
+#: ``%40``, the second an encoded authority whose tail is one long run of
+#: ``%3A`` port characters. An unanchored ``.*%40`` retries from every position
+#: of such a run: on the reviewed head the first shape took about 65 s and the
+#: second about 207 s, where main (before the encoded forms existed) needed
+#: about 0.11 s and 0.18 s.
+LONG_ENCODED_RUNS = [
+    "http%3A%2F%2F" + "A" * 400_000,
+    "%3a%2f%2fa" + "%3a" * 133_331,
+]
+
+
+@pytest.mark.parametrize("text", LONG_ENCODED_RUNS)
+def test_l5n3_scrubbing_a_long_encoded_url_run_stays_linear(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    started = time.perf_counter()
+    out = anonymiser.scrub_text(text)
+    elapsed = time.perf_counter() - started
+
+    # The run is an encoded authority and its host is rewritten: the timing is
+    # measured over the scrubbing path, not over a text nothing matches.
+    assert ".example.invalid" in out
+    assert elapsed < 1.0, f"scrubbing {len(text)} characters took {elapsed:.2f} s"

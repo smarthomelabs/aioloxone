@@ -1,4 +1,4 @@
-"""Deterministic, best-effort anonymiser for structure files and recorded wire frames.
+r"""Deterministic, best-effort anonymiser for structure files and recorded wire frames.
 
 **A best-effort local tool.** It exists for one person who wants to share a
 recording of their own Miniserver by their own choice — with a maintainer,
@@ -91,6 +91,18 @@ Known limits (what the review of a recording must still look for):
   spelled-out e-mail addresses, tokens and base64 blobs inside text that is
   kept (a frame's text, a documented reading) are not recognised;
 * the weather table's forecast is kept (owner ruling 2026-12-06);
+* URL-like text without ``://`` is caught only in the shapes the patterns
+  know (WP-L.5n, review L.5n): a protocol-relative ``//host.example/x`` whose
+  first host label holds a letter, a UNC ``\\server\share`` with its share
+  (behind the ``\\?\UNC\`` prefix too), and an encoded or half-encoded
+  ``%3A%2F%2Fhost``. Not recognised: a single-label ``//printer/jobs``, a
+  ``scheme:/host`` written with one slash, a double-encoded
+  ``%253A%252F%252F``, a ``\\server`` without a share, a first host label of
+  digits only (the ``://`` of ``1://host`` has that shape) and a bare host;
+  a value nested in a JSON string inside a JSON string reads its escapes
+  doubled and stays, and in a scheme-less ``//user:pw@host`` the e-mail rule
+  rewrites the password with the host while the user name before the colon
+  survives (review L.5n minor 4);
 * the self-check scans for the shapes this module knows and the originals it
   saw; it cannot find what neither describes, and an original shorter than
   three characters — a one-letter host — is not searched for at all, because
@@ -165,7 +177,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "6"
+ANONYMISER_VERSION: Final[str] = "8"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
@@ -188,10 +200,63 @@ _UUID: Final = re.compile(
 )
 #: The Loxone OUI inside a uuid's last block, after its four-digit prefix.
 _UUID_MAC_BLOCK: Final = re.compile(r"(?P<prefix>[0-9a-f]{4})(?P<mac>504f94[0-9a-f]{6})")
-#: Any ``scheme://host`` form. A one-letter scheme counts: RFC 3986 §3.1 reads
-#: ``scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )``, so ``z://host`` is a
-#: URL and its host must not survive (WP-L.5l).
-_URL: Final = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{0,15}://[^\s\"'<>]+")
+#: Any ``scheme://host`` form. A one-letter scheme counts and a scheme has no
+#: length limit: RFC 3986 §3.1 reads ``scheme = ALPHA *( ALPHA / DIGIT / "+" /
+#: "-" / "." )`` without one, so ``z://host`` and a 17-letter scheme are URLs
+#: and their host must not survive (WP-L.5l, WP-L.5n). The match is anchored
+#: at the start of a run of scheme characters and starts a ``_fake_url``
+#: replacement from the whole match, so a URL glued behind a word character
+#: (``x_http://host``, whose ``_`` ends the run) and a run that starts with
+#: non-letters (``1z://host``) are taken with their glue and their whole
+#: rewritten form registered (WP-L.5n). Anchoring is also the linear-time
+#: guard: inside one run only the first position is tried, so a long
+#: token-like string without ``://`` costs one scan, not one per character
+#: (review L.5n B2).
+_URL: Final = re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+#: A protocol-relative reference ``//nasbox.home.lan/x``: an authority without a
+#: scheme. The first host label must hold a letter — so ``//1.2``, ``//1.2.3``
+#: and a bare IPv4 authority stay ordinary comments — and the host must carry
+#: a dot, so a lone ``//`` comment, a slash pair glued into a word and a
+#: single-label ``//printer/jobs`` stay ordinary text too. The label may start
+#: with a digit or an underscore and spell a non-ASCII name (RFC 1123, IDN),
+#: and a ``:`` that the ``_URL`` rule did not consume may stand before the
+#: ``//``; a colon behind a scheme character is a scheme ``_URL`` has already
+#: taken (WP-L.5n, review L.5n minors 1 and 2).
+_RELATIVE_URL: Final = re.compile(
+    r"(?:(?<![\w:/])|(?<![A-Za-z0-9+.\-]:)(?<=:))//"
+    r"(?P<host>(?=[\w-]*[^\W\d])[\w-]+(?:\.[^\s./@?:#%|<>[\]\\\"']+)+)"
+)
+#: A UNC path ``\\nasbox\share``: a server between two leading backslashes (or
+#: behind the ``\\?\UNC\`` and ``\\.\UNC\`` long-path prefixes) and the share's
+#: separator, a backslash or a forward slash. The server name must hold a
+#: letter — ``\\.\pipe\name`` and a bare IPv4 server are no match, the numeric
+#: server is left to the address rule as before — but it may start with a
+#: digit and spell a non-ASCII name (IDN); a bare ``\\server`` or a
+#: one-backslash Windows path is no match (WP-L.5n, review L.5n minor 1).
+_UNC_PATH: Final = re.compile(
+    r"(?<![\w\\/])(\\\\)(?:[?.]\\UNC\\)?"
+    r"(?P<host>(?=[\w-]*[^\W\d])[\w-]+(?:\.[^\s./@?:#%|<>[\]\\\"']+)*)(?=[\\/])"
+)
+#: A percent-encoded or half-encoded ``://`` (``http%3A%2F%2Fnasbox``,
+#: ``http%3A//nasbox.lan``, ``http:%2F%2Fnasbox.lan``, in either hex case): a
+#: URL inside a query parameter. A written ``%3A%2F%2F`` cannot be ordinary
+#: text, so no dot is required after it: the whole authority up to the next
+#: encoded separator is taken, a single-label host, ``%40`` user info and a
+#: ``%3A`` port included; :func:`_encoded_host` keeps the host bare for the
+#: replacement (review L.5n M1).
+_PERCENT_URL: Final = re.compile(
+    r"(?:%3a(?:%2f%2f|//)|:%2f%2f)(?P<host>(?:(?!(?:%2f|%3f|%23))[^\s|&\"'<>])+)",
+    re.IGNORECASE,
+)
+#: The user part of a percent-encoded authority (everything through the last
+#: ``%40``) and its port (from the first ``%3A`` on). The user pattern is
+#: anchored at the start of the authority: the greedy ``.*`` there already
+#: matches from position zero to the last ``%40``, so anchoring changes no
+#: output — it stops ``re.sub`` from retrying ``.*`` from every position of a
+#: long run that holds no ``%40``, which was quadratic (review L.5n N1). The
+#: port pattern needs no anchor: its first match consumes the rest.
+_PCT_USERINFO: Final = re.compile(r"(?i:\A.*%40)")
+_PCT_PORT: Final = re.compile(r"(?i:%3a.*)")
 #: E-mail addresses, Unicode-aware (``jörg@müller.de``): ``\w`` is Unicode on ``str``.
 _EMAIL: Final = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+(?![\w-])")
 _CLOUD_HOST: Final = re.compile(r"\b(?:[A-Za-z0-9-]+\.)*loxonecloud\.com(?:/[A-Za-z0-9]+)?", re.IGNORECASE)
@@ -330,6 +395,12 @@ _SAFE_TIME: Final = re.compile(r"\s*\d{1,2}:\d{2}(?::\d{2})?\s*")
 #: A kept ``msInfo`` field must look like what it is, or it is pseudonymised.
 _LANGUAGE_CODE: Final = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?")
 _VERSION: Final = re.compile(r"\d{1,4}(?:\.\d{1,6}){1,4}")
+
+
+def _encoded_host(authority: str) -> str:
+    """Return the bare host of a percent-encoded authority: no ``%40`` user, no ``%3A`` port."""
+    host = _PCT_PORT.sub("", _PCT_USERINFO.sub("", authority))
+    return host or authority
 
 
 def _camel(snake: str) -> str:
@@ -1133,6 +1204,27 @@ class Anonymiser:
             self._fake_ip(host)
         return self._keep(f"{scheme}://host-{self._digest('url', original)[:6]}.example.invalid")
 
+    def _fake_embedded_host(self, match: re.Match[str]) -> str:
+        """Replace the host inside a URL-like form that carries no scheme of its own.
+
+        The whole rewritten form is kept as a pseudonym, like :meth:`_fake_url`
+        keeps a whole URL, so the schema check accepts the value the rewrite
+        wrote (``_settled``) while the host alone stays a needle. A percent-
+        encoded authority is replaced whole — its ``%40`` user and ``%3A``
+        port go with it — and both the authority as written and the bare host
+        remain needles (review L.5n M1).
+        """
+        whole = match.group(0)
+        start, end = match.span("host")
+        host = match["host"]
+        if host in self._pseudonyms:
+            return whole
+        plain = _encoded_host(host)
+        if plain != host:
+            self._originals["host"].add(host)
+        replaced = whole[: start - match.start()] + self._fake_host(plain) + whole[end - match.start() :]
+        return self._keep(replaced) if replaced != whole else whole
+
     def _fake_host(self, original: str) -> str:
         if original in self._pseudonyms or not original:
             return original
@@ -1190,6 +1282,11 @@ class Anonymiser:
         out = _URL.sub(lambda m: self._fake_url(m.group(0)), text)
         out = _EMAIL.sub(lambda m: self._fake_email(m.group(0)), out)
         out = _CLOUD_HOST.sub(lambda m: self._fake_host(m.group(0)), out)
+        # The scheme-less URL forms (WP-L.5n) run after the e-mail and cloud rules so a
+        # value those rules already rewrite keeps the replacement it had before.
+        out = _RELATIVE_URL.sub(self._fake_embedded_host, out)
+        out = _UNC_PATH.sub(self._fake_embedded_host, out)
+        out = _PERCENT_URL.sub(self._fake_embedded_host, out)
         out = _SEPARATED_MAC.sub(self._fake_separated_mac, out)
         out = _BARE_SERIAL.sub(lambda m: self._fake_serial(m.group(0)), out)
         out = _DOTTED_MAC.sub(lambda m: self._fake_dotted_mac(m.group(0)), out)
@@ -1648,9 +1745,16 @@ class Anonymiser:
         return self.scrub_text(value, version=_is_version_key(key) and self._trusted_version(value))
 
     def _rewrite_address(self, value: str) -> str:
-        """Rewrite a URL or host field: scrub what the patterns know, replace the rest whole."""
+        """Rewrite a URL or host field: keep only a settled whole form, replace the rest whole.
+
+        The scrubbed form is kept only when it is itself a pseudonym — an
+        already-settled value or a whole URL or scheme-less form the rewrite
+        just registered. A value the patterns only partly scrubbed is never
+        settled and written: the field goes to one host pseudonym instead,
+        as an unrecognised value always did (review L.5n B1).
+        """
         scrubbed = self.scrub_text(value)
-        if scrubbed != value or value in self._pseudonyms or not value:
+        if scrubbed in self._pseudonyms or not scrubbed:
             return scrubbed
         return self._fake_host(value)
 
