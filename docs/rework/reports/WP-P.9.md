@@ -491,7 +491,7 @@ while the fixed tree gives `4 passed, 5 skipped` under the same conditions.
 ## 4. Major 4 — the flake, named not fixed (per brief)
 
 `tests/transport/test_session_lifecycle.py::test_r2_concurrent_runs_share_one_first_pass_grace`
-is **pre-existing** (review: 8/10 fails at base `137717d`, 6/10 at `f4d4d56`; it
+is **pre-existing** (review: 8/10 fails at base `137717d`, 4/10 at `f4d4d56`; it
 reads the session task's name a tick before it is set). It is not touched by
 this round. Release risk: it can still go red on the `v0.2.0` tag's CI run.
 Measured on this round's tip `d235863`: the whole suite passed with it
