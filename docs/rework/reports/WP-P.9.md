@@ -629,9 +629,13 @@ matrix (3.13 + 3.14, Ubuntu + macOS); the os comment now says so.
 
 **`quality` disposition: deleted.** The brief keeps it unless fully redundant;
 it is. Its pytest, coverage gate and provenance gate on the 3.13 floor are a
-strict subset of CI's `test` and `provenance` jobs, which now run for the same
-commit and hold `publish` anyway (CI's matrix adds 3.14 and macOS that
-`quality` never ran); the job's own comment cited the R.4 plan to "make
+subset of CI's `test` and `provenance` jobs, which now run for the same commit
+and hold `publish` anyway: patch 62's P.9d re-cut (recheck major 1) gives the
+`test` job's checkout full history on exactly one cell, `ubuntu-latest` +
+`3.13`, so the history-dependent tests a shallow clone skips
+(`tests/provenance`, `tests/meta/test_guard_budget.py`, `tests/r3`) run there
+too; CI's matrix adds 3.14 and macOS that `quality` never ran; the job's own
+comment cited the R.4 plan to "make
 ci.yaml reusable and delete this duplication", which is what this is. Keeping
 it would also *break* the run: artefacts of a called workflow's jobs live in
 the calling run, and `quality` and CI's provenance job both upload an artefact
