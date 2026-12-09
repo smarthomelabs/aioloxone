@@ -91,3 +91,87 @@ and the fast pytest subset.
 - The brief names exactly four gates; the lib-builder skill's extra gates
   (`check_coverage.py`, a standalone `prek` run, the provenance gate beyond
   the hook's own report-only pass) were not run separately.
+
+---
+
+# L.5m2 — fix round 1 (review `L.5m-review-ds.md`, FIX FIRST on the CHANGELOG claim)
+
+Base `25ccb9c`, branch `wp/L.5m-spellable-repr`, worktree `L.5m2/aioloxone`.
+
+## Item 1 — the false CHANGELOG claim: guarded, not narrowed
+
+- **Which reading**: the brief offered (a) guard the two unguarded repr sites
+  like `_spellable` or (b) narrow the sentence. I chose **(a), the guard**.
+  `src/aioloxone/controls/_shared.py:195` (`_command_number`) and `:325`
+  (`whole_number_argument`) now spell the refused value through
+  `_spellable(value)` instead of `{value!r}`, so the entry's general claim —
+  "A refusal no longer blows up when the refused value's own `repr` raises" —
+  is now kept by every number gate, and the CHANGELOG text needed no change.
+  For values with a working `repr` the messages are byte-identical (the
+  `_spellable` int branch is unreachable at both sites: `:195` refuses
+  past-limit ints at `:192` first, and an int never reaches `:325`).
+- **Test**: `tests/controls/test_ventilation.py::test_commands_refuse_a_value_whose_repr_raises`
+  (renamed from `test_timer_command_refuses_a_speed_whose_repr_raises` — it
+  now drives three refusals, not one). Red first: with only the test added,
+  `1 failed ... RuntimeError: a refusal message must not repr() the refused
+  value`. Both calls added per the brief:
+  `ventilation_timer_command(_Unprintable(), 50, 2, -1)` (interval → the
+  whole-number gate) and `volume_command(_Unprintable())` (→ the finite-number
+  gate), alongside the existing speed slot.
+- **Non-vacuous**: reverting the change (both sites back to `{value!r}`)
+  fails `test_commands_refuse_a_value_whose_repr_raises` with
+  `RuntimeError: a refusal message must not repr() the refused value`
+  (`1 failed`), restored to green.
+- **Commit**: `45111fd` (controls: spell refused values through `_spellable`
+  in both number gates).
+
+## Item 2 — pin the fallback text
+
+All three refusals in the test now assert
+`"<unprintable _Unprintable>" in str(error)`, so a neutral fallback like
+`"<value>"` no longer passes (review m2). Same commit and test as item 1.
+
+## Item 3 — the stray blank line
+
+Deleted `CHANGELOG.md:337` (the blank line after the L.5m entry that made
+the merged `### Fixed` list render loose from there on; review m1).
+**Commit**: `6cc52f8` (docs: drop the blank line splitting the merged Fixed
+list).
+
+## Gates (each `uv run --frozen`, from the worktree, after both commits, head `6cc52f8`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider tests/controls
+1062 passed in 11.49s
+uv run --frozen mypy
+Success: no issues found in 202 source files
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+203 files already formatted
+```
+
+Every pre-commit hook run (both commits) passed in full: secrets, mypy
+strict, protected files, guard parity, provenance gate (report-only) and the
+fast pytest subset. The brief names exactly these four gates; the
+lib-builder skill's extras (`check_coverage.py`, a standalone `prek` run, a
+full-suite `pytest`) were not run separately.
+
+## For the owner
+
+- The heading question is left as instructed: `## Unreleased` still carries
+  two `### Fixed` and two `### Added` headings (review m3). Whether the L.5c
+  block and the `### Added` drift become separate sections is the owner's
+  ruling.
+
+## Not done
+
+- Family-file refusal sites that still spell a caller value with `{value!r}`
+  are out of this brief's scope: `energy.py:946`, `lighting.py:334`/`:1110`
+  and `intercom.py:229` can receive an arbitrary object and can therefore
+  still meet a raising `repr` [INFERENCE — not probed here]. The others spell
+  internal literals, derived strings or real `bool`s (`_shared.py:166`,
+  `inputs.py:1042`), whose `repr` cannot raise. Backlog candidates if the
+  general claim is to extend past the number gates.
+- No behaviour change outside the two f-strings, the one test and the one
+  blank line.
