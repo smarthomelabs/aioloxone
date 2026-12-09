@@ -61,6 +61,14 @@ CONFIG_PATH = REPO_ROOT / ".gitleaks.toml"
 #: The delivery route for the allowlists: owner-only file, so a patch, not an edit.
 PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
 PATCH_PATH = PATCH_DIR / "12b-gitleaks-history-allowlists.patch"
+
+#: Both inputs are repository process and do not ship in the sdist (WP-P.9,
+#: finding L-M9): in a checkout this module runs, in an extracted sdist it skips
+#: with a reason instead of failing on a missing config.
+pytestmark = pytest.mark.skipif(
+    not CONFIG_PATH.exists(),
+    reason=".gitleaks.toml and the owner patches are repository process and do not ship in the sdist",
+)
 #: Every patch that moves the config, in apply order: ``26`` (the Loxone state-uuid
 #: entry) is cut against ``12b``'s output.
 PATCH_CHAIN = (PATCH_PATH, PATCH_DIR / "26-gitleaks-loxone-state-uuids.patch")

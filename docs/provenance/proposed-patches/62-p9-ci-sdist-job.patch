@@ -1,0 +1,162 @@
+WP-P.9d owner patch 62 (third re-cut): the extracted-sdist CI job, and a
+``workflow_call`` trigger so release.yaml can depend on this workflow
+(P.9c review blocker 1 and minor 1; P.9c recheck major 1 and minor 2;
+carries P.9b's UV_FROZEN re-cut intact).
+
+``ci.yaml``'s ``build`` job built the sdist and content-checked it, and
+``release.yaml`` did the same before publishing, but no job ever *ran* the suite
+the sdist carries - so the archive could ship a suite that cannot start, and it
+did: ``tests/r3`` imports ``tests/provenance/git_env.py``,
+``tests/meta/guard_chain.py`` and ``scripts/r3/``, and the artefact checks load
+``scripts/check_package_contents.py``. None of those files ship, because they
+test this repository's process rather than the library. WP-P.9 removes both test
+inputs from the archive (patch 61, the ``[tool.hatch.build.targets.sdist]``
+exclude list) and this job then holds the rest to account: it builds, extracts
+the tarball and runs ``pytest`` from the extracted tree, which is what a distro
+packager does with it.
+
+``uv sync --group dev`` resolves from PyPI on purpose: no lockfile ships in an
+sdist, so the extracted tree starts the way a packager's does. The sync step
+therefore carries ``env: UV_FROZEN: "0"`` - P.9b's re-cut, unchanged (P.9b
+review, item 2): ``ci.yaml`` sets ``UV_FROZEN: "1"`` for the whole workflow,
+which is right everywhere ``uv.lock`` ships, and the extracted archive has no
+lockfile.
+
+P.9c's two changes to P.9b's file:
+
+* Blocker 1 belongs to this file only in its enabling half: ``release.yaml``
+  must wait for CI's exact result for the commit it publishes, including this
+  sdist job, and the way to depend on a whole workflow is to call it. A
+  workflow is callable once its ``on:`` names ``workflow_call``, which the
+  first hunk adds. The existing triggers are untouched, so pushes, pull
+  requests, manual runs and the weekly schedule all still start this workflow
+  exactly as before. A called workflow never gets more ``GITHUB_TOKEN``
+  permissions than the calling job grants it; the call in patch 63 grants
+  ``contents: read``, which is what this file already declares and all of its
+  jobs need, and no job here reads a secret, so the call passes none. The
+  ``test`` job's matrix keys on ``github.event_name``/``github.ref_type``: a
+  call from ``release.yaml`` carries the caller's ``release`` event, so a
+  release commit gets the same interpreter and OS matrix a tag push gets
+  (3.13 + 3.14, Ubuntu + macOS); the os comment now says so.
+* Minor 1: P.9b's file ended on a ``+`` line. The sdist job is now inserted
+  before the ``build`` job it extends, so the hunk ends on ``build``'s
+  unchanged comment; the delivery rule is that a patch's last line is
+  unchanged non-blank context. Nothing in ``ci.yaml`` has ``needs``, so file
+  order stays cosmetic.
+
+P.9d's two changes to P.9c's file (recheck of the P.9c round):
+
+* Major 1: the deleted ``quality`` job ran the whole suite on a full clone,
+  and CI's ``test`` job checked out shallow, so 29 history-dependent tests
+  (``tests/provenance``, ``tests/meta/test_guard_budget.py``, ``tests/r3``)
+  ran nowhere. The second hunk now gives the ``test`` job's checkout
+  ``fetch-depth: 0`` on exactly the ``ubuntu-latest`` + ``3.13`` cell and
+  depth 1 everywhere else. The recheck sketched
+  ``${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && 0 || 1 }}``;
+  this re-cut uses ``fromJSON(... && '0' || '1')`` instead, because GitHub
+  expressions treat the number ``0`` as falsy, so ``&& 0 || 1`` would resolve
+  to ``1`` on every cell; the string form is the idiom the same file's ``os``
+  expression already uses. The matrix keys are ``matrix.python`` and
+  ``matrix.os``, as the first matrix hunk declares them.
+* Minor 2: the ``os`` matrix comment claimed ``workflow_call`` is neither push
+  nor pull_request; inside a called workflow ``github.event_name`` is the
+  caller's event, so the comment now says a call from ``release.yaml`` carries
+  the caller's ``release`` event.
+
+``.github/workflows/`` is an owner-only path, so this is delivered here and
+never applied by an agent. Base: ``main`` ``137717d``; verified with
+``git apply --check`` on this branch and as step five of the full chain
+57 -> 59 -> 58 -> 61 -> 62 -> 63 -> 60 in a scratch clone, with both patched
+workflows parsed by PyYAML. This re-cut supersedes the P.9c re-cut (sha256
+``9688709432c8930c360cd639828e9f514a41bbd19ad82199471afed59bc64338``, named
+in the P.9c report section 5), which superseded P.9b's file (``b856b08...``,
+named in the P.9 report section 6); the P.9d report section names the new hash.diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
+index 8de1447..af8afac 100644
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -6,6 +6,13 @@ on:
+     tags: ["v*"]
+   pull_request:
+   workflow_dispatch:
++  # P.9c blocker 1: release.yaml calls this workflow as a reusable workflow so
++  # that publishing waits for every job here on the exact commit it publishes.
++  # A called workflow never gets more GITHUB_TOKEN permissions than the
++  # calling job grants it, and the release call grants `contents: read` —
++  # what this file declares below and all of its jobs need. No job reads a
++  # secret, so the call passes none.
++  workflow_call:
+   schedule:
+     # Weekly full matrix (macOS included): macOS minutes are billed at 10x on a
+     # private repository, so pushes and pull requests run Linux only.
+@@ -79,10 +86,20 @@ jobs:
+       fail-fast: false
+       matrix:
+         python: ["3.13", "3.14"]
+-        # macOS only for tags, manual runs and the weekly schedule (10x billing).
++        # macOS only for tags, manual runs, the weekly schedule and the
++        # release call: a call from release.yaml carries the caller's
++        # `release` event, so a release commit gets the same matrix a tag
++        # push gets (10x billing).
+         os: ${{ fromJSON(((github.event_name == 'push' && github.ref_type != 'tag') || github.event_name == 'pull_request') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+     steps:
+       - uses: actions/checkout@v7
++        # Full history on the ubuntu-latest + 3.13 cell only: the provenance,
++        # guard-budget and r3 tests need ancestor SHAs and tags that a shallow
++        # clone lacks (P.9c recheck, major 1); every other cell stays shallow.
++        # Strings inside fromJSON, not 0/1: GitHub expressions treat the number
++        # 0 as falsy, so `&& 0 || 1` would resolve to 1 on every cell.
++        with:
++          fetch-depth: ${{ fromJSON(matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && '0' || '1') }}
+       - uses: astral-sh/setup-uv@v7
+         with:
+           python-version: ${{ matrix.python }}
+@@ -245,6 +262,49 @@ jobs:
+           path: provenance/
+           if-no-files-found: warn
+
++  # ---------------------------------------------------------------------------
++  # sdist: the archive PyPI shows a packager has to *work*. Finding L-M9: it was
++  # built and content-checked but nobody ran its tests, so it shipped a suite
++  # that could not start (`tests/r3` and the artefact checks import repository
++  # tooling that is deliberately not in it). This job builds it, extracts it and
++  # runs the suite from the extracted tree, which is exactly what a distro
++  # packager does with it. It sits above `build` because every owner-patch hunk
++  # must end on unchanged context and `build` is the file's last job (P.9c
++  # review, minor 1); nothing here needs anything, so file order is not a
++  # schedule.
++  # ---------------------------------------------------------------------------
++  sdist:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v7
++      - uses: astral-sh/setup-uv@v7
++        with:
++          python-version: ${{ env.DEFAULT_PYTHON }}
++      - run: uv build
++      - name: sdist and wheel contents
++        run: python3 scripts/check_package_contents.py dist
++      - name: Extract the sdist (as a packager does)
++        id: extract
++        run: |
++          set -euo pipefail
++          mkdir -p "${RUNNER_TEMP}/sdist"
++          tar -xzf dist/aioloxone-*.tar.gz -C "${RUNNER_TEMP}/sdist"
++          root="$(find "${RUNNER_TEMP}/sdist" -maxdepth 1 -mindepth 1 -type d -name 'aioloxone-*' | head -1)"
++          test -n "${root}"
++          echo "root=${root}" >>"$GITHUB_OUTPUT"
++      - name: The extracted sdist runs its own tests
++        working-directory: ${{ steps.extract.outputs.root }}
++        # The workflow-wide UV_FROZEN=1 is right everywhere else, where uv.lock
++        # ships, and wrong here: an sdist carries no lockfile, so `uv sync` in
++        # the extracted tree resolves the dev group from PyPI the way a
++        # packager's does and would refuse to run frozen (P.9b review, item 2).
++        env:
++          UV_FROZEN: "0"
++        run: |
++          set -euo pipefail
++          uv sync --group dev
++          uv run --no-sync pytest -q -p no:cacheprovider
++
+   # ---------------------------------------------------------------------------
+   # build: sdist + wheel build cleanly; on a tag the version must equal the tag.
+   # Publishing is a separate, human-approved workflow (release.yaml, trusted

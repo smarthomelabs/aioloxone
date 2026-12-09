@@ -1,0 +1,42 @@
+WP-P.9 owner patch 60: give the 0.2.0 section its number and its date (finding A-m8, the release half).
+
+`CHANGELOG.md` has kept every 0.2.0 entry under `## Unreleased`. This renames that
+heading to `## 0.2.0 - YYYY-MM-DD` and puts a fresh, empty `## Unreleased` above
+it, so the next change has somewhere to go; every entry stays exactly as it is,
+in the order it was written. The date is left as the literal `YYYY-MM-DD`: the
+day the owner tags `v0.2.0` is the day the section is released, and a date
+written here would be a guess that the tag then contradicts. Fill it in with the
+tag, in the same commit as the tag's own version bump.
+
+The two subheadings lose their `(0.2.0)` suffix — under a `## 0.2.0` heading the
+suffix says nothing, and `### Breaking changes` first is what the release skill
+asks for.
+
+This file is not on `scripts/guard/protected-paths.txt`, but the prek hook
+`protected-files` refuses any commit that touches a released section (a script
+the agent cannot switch off), so the section rename is the owner's act either
+way: apply, then commit with `ALLOW_PROTECTED_EDIT=1`. Base: ``main`` ``137717d``.
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,7 +8,9 @@
+
+ ## Unreleased
+
+-### Breaking changes (0.2.0)
++## 0.2.0 - YYYY-MM-DD
++
++### Breaking changes
+
+ - `session.structure` and `Snapshot.structure` are now
+   `aioloxone.structure.Structure`, the structure layer's model. The two-member
+@@ -32,7 +34,7 @@
+   renames that fixture with it; `run_harness(client_session=…)` keeps its
+   keyword.
+
+-### Added (0.2.0)
++### Added
+
+ - `aioloxone.testing.FakeClient` is a session a consumer's tests can put in
+   place of the one the integration builds, so they never dial a device: an

@@ -543,6 +543,10 @@ def _documented_corpus_lines() -> list[dict[str, Any]]:
     return [json.loads(line) for line in block.splitlines() if line.strip()]
 
 
+@pytest.mark.skipif(
+    not CORPUS_DOC.exists(),
+    reason="docs/corpus.md is repository documentation and does not ship in the sdist (finding L-M9)",
+)
 def test_expected_events_has_the_line_shape_docs_corpus_md_documents() -> None:
     """C1: every key of the documented line, and no key the document does not list.
 

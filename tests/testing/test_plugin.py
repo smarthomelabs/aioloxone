@@ -1,17 +1,23 @@
 """The pytest plugin and its pairing (``docs/spec/testing.md`` §7, owner decision N1).
 
-§7.1: the ``pytest11`` entry point ``aioloxone`` ships the fixtures
-``fake_miniserver``, ``fake_miniserver_config`` and ``fake_miniserver_factory``.
-§7.2: this repository's own suite loads the plugin from the root conftest and
-switches the entry point off with ``-p no:aioloxone`` — both halves together,
-or the shipped kit's coverage silently reads zero; the meta-test below fails
-when only one half is present. §1.2: importing the package imports no pytest.
+§7.1: the fixtures are opt-in. The distribution declares no ``pytest11`` entry
+point (finding L-M19, WP-P.9): installing ``aioloxone`` adds nothing to anyone
+else's pytest run, and a consumer names
+``aioloxone.testing.pytest_plugin`` in its own ``conftest.py`` to get
+``fake_miniserver``, ``fake_miniserver_config``, ``fake_miniserver_factory``,
+``miniserver_client_session`` and ``miniserver_harness``.
+§7.2: this repository's own suite loads the plugin the way a consumer does, from
+the root conftest, so the plugin is imported after ``pytest-cov`` starts
+measuring and the shipped kit's coverage is the real one.
+§1.2: importing the package imports no pytest.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.metadata
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -25,6 +31,43 @@ import pytest
 from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig, FakeMiniserverFactory, MiniserverHarness
 
 ROOT = Path(__file__).resolve().parents[2]
+
+#: The patch that removes the entry point. While it is still pending the tree's
+#: ``pyproject.toml`` declares one, and the tests below read the state *with* it
+#: applied, so they hold before and after the owner applies it.
+REMOVAL_PATCH = ROOT / "docs" / "provenance" / "proposed-patches" / "57-p9-pytest11-entry-point.patch"
+
+#: What a consumer project's own files contain. The child run is the answer to
+#: "does installing aioloxone change someone else's pytest run?".
+_CONSUMER_TEST = """\
+import sys
+
+
+def test_the_kit_is_not_loaded():
+    assert "aioloxone.testing.pytest_plugin" not in sys.modules
+"""
+
+#: No ``asyncio_mode``: pytest-asyncio's default *strict* mode is the harsher
+#: consumer, and the one the kit's ``pytest_asyncio.fixture`` declarations exist
+#: for. The consumer marks its own async test, which is its business.
+_OPT_IN_PYTEST_INI = """\
+[pytest]
+"""
+
+_OPT_IN_TEST = """\
+import sys
+
+import pytest
+
+
+def test_the_named_plugin_is_loaded():
+    assert "aioloxone.testing.pytest_plugin" in sys.modules
+
+
+@pytest.mark.asyncio
+async def test_a_kit_fixture_runs(fake_miniserver):
+    assert fake_miniserver.url.startswith("http://127.0.0.1:")
+"""
 
 
 @pytest.fixture
@@ -46,18 +89,68 @@ async def test_fake_miniserver_factory_builds_more_devices(fake_miniserver_facto
     await fake_miniserver_factory.stop(second)
 
 
-def _pyproject() -> dict[str, object]:
-    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+def _materialize(tmp_path: Path) -> None:
+    """Write the files ``REMOVAL_PATCH`` patches into *tmp_path*, from ``HEAD``."""
+    text = REMOVAL_PATCH.read_text(encoding="utf-8")
+    for relative in re.findall(r"^diff --git a/(\S+) b/", text, re.MULTILINE):
+        shown = subprocess.run(
+            ["git", "show", f"HEAD:{relative}"],  # noqa: S607 - git is the patch tool the repository uses
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        )
+        assert shown.returncode == 0, f"{relative} is not in HEAD: {shown.stderr}"
+        (tmp_path / relative).write_text(shown.stdout, encoding="utf-8")
 
 
-def test_the_entry_point_is_registered() -> None:
-    project = _pyproject()["project"]
+def _release_pyproject(tmp_path: Path) -> dict[str, object]:
+    """The pyproject this release will ship: the tree's, plus the pending removal patch.
+
+    Finding L-M19 is fixed in ``pyproject.toml``, an owner-only path, so the fix
+    arrives as ``57-p9-pytest11-entry-point.patch``. This reads the state *after*
+    it: on today's tree that means applying the patch to a copy of what the tree
+    holds, and after the owner applied it the tree itself answers. A tree that
+    declares an entry point and has no patch to remove it fails here, which is
+    the regression this test exists for.
+
+    Non-vacuous: a re-roll of the patch that leaves the ``[project.entry-points
+    .pytest11]`` block in place fails ``test_the_release_declares_no_pytest11_entry_point``.
+    """
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    if "[project.entry-points.pytest11]" not in text:
+        return tomllib.loads(text)
+    assert REMOVAL_PATCH.is_file(), (
+        "pyproject.toml still declares a pytest11 entry point and no delivered patch removes it (L-M19)"
+    )
+    copy = tmp_path / "pyproject.toml"
+    copy.write_text(text, encoding="utf-8")
+    _materialize(tmp_path)
+    copy.write_text(text, encoding="utf-8")  # the tree's own copy wins over HEAD's
+    applied = subprocess.run(
+        ["git", "apply", str(REMOVAL_PATCH)],  # noqa: S607 - git is the patch tool the repository uses
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+    )
+    assert applied.returncode == 0, f"the removal patch does not apply: {applied.stderr}"
+    return tomllib.loads(copy.read_text(encoding="utf-8"))
+
+
+def test_the_release_declares_no_pytest11_entry_point(tmp_path: Path) -> None:
+    """L-M19: installing the library registers no pytest plugin."""
+    project = _release_pyproject(tmp_path)["project"]
     assert isinstance(project, dict)
-    assert project["entry-points"]["pytest11"] == {"aioloxone": "aioloxone.testing.pytest_plugin"}
+    entry_points = project.get("entry-points", {})
+    assert isinstance(entry_points, dict)
+    assert "pytest11" not in entry_points, f"the release still declares {entry_points['pytest11']}"
 
 
-def test_the_plugin_pairing_keeps_both_halves() -> None:
-    """§7.2: the root conftest declares the plugin **and** the addopts switch the entry point off."""
+def test_the_suites_own_loading_is_a_consumers(tmp_path: Path) -> None:
+    """§7.2: the root conftest names the plugin, and no ``-p no:aioloxone`` is needed any more."""
     tree = ast.parse((ROOT / "conftest.py").read_text(encoding="utf-8"))
     declared = [
         node.value
@@ -66,10 +159,79 @@ def test_the_plugin_pairing_keeps_both_halves() -> None:
     ]
     assert len(declared) == 1
     assert ast.literal_eval(declared[0]) == ["aioloxone.testing.pytest_plugin"]
-    tool = _pyproject()["tool"]
+    tool = _release_pyproject(tmp_path)["tool"]
     assert isinstance(tool, dict)
     addopts = tool["pytest"]["ini_options"]["addopts"]
-    assert "-p no:aioloxone" in addopts
+    assert "-p no:aioloxone" not in addopts, "the addopts switch off a plugin that is no longer registered"
+
+
+def _installed_pytest11() -> dict[str, str]:
+    """The ``pytest11`` entry points *this* installation declares, if any."""
+    return {
+        entry.name: entry.value
+        for entry in importlib.metadata.distribution("aioloxone").entry_points
+        if entry.group == "pytest11"
+    }
+
+
+def _consumer_run(project: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run pytest in *project* as that project, with this checkout importable."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH")]))
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *arguments],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+def _without_the_entry_point() -> list[str]:
+    """The arguments that make a child run look like the world after patch 57.
+
+    While the patch is pending the *installed* distribution still declares the
+    entry point, and a consumer that also names the plugin gets pytest's
+    "plugin already registered under a different name". Switching that
+    registration off here is the state the patch produces, so the opt-in half is
+    proved on today's tree as well.
+    """
+    return ["-p", "no:aioloxone"] if _installed_pytest11() else []
+
+
+def test_a_consumers_run_does_not_load_the_kit(tmp_path: Path) -> None:
+    """L-M19 in the shape a consumer sees it: a temp project, ``aioloxone`` installed, no opt-in.
+
+    While the removal patch is still pending the installed distribution declares
+    the entry point, so this run *does* load the plugin by the tree's own
+    definition; the skip is the pre-apply state, and it needs the patch to be
+    pending, so a tree that reintroduces the entry point cannot hide here.
+    """
+    declared = _installed_pytest11()
+    if declared:
+        assert REMOVAL_PATCH.is_file(), (
+            f"the installed distribution declares {declared} and no delivered patch removes it (L-M19)"
+        )
+        pytest.skip("owner patch 57 is not applied yet: the installed distribution still declares the entry point")
+    (tmp_path / "test_consumer.py").write_text(_CONSUMER_TEST, encoding="utf-8")
+    result = _consumer_run(tmp_path, "test_consumer.py")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_consumers_run_reaches_the_kit_when_it_names_the_plugin(tmp_path: Path) -> None:
+    """The other half of L-M19: naming the plugin is the opt-in, and it is enough.
+
+    ``pytest_asyncio.fixture`` is what makes it enough: the child runs in
+    pytest-asyncio's default *strict* mode, where a bare ``@pytest.fixture`` over
+    an ``async def`` is refused. Non-vacuous: reverting the decorators to
+    ``@pytest.fixture`` fails this test.
+    """
+    (tmp_path / "conftest.py").write_text('pytest_plugins = ["aioloxone.testing.pytest_plugin"]\n', encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text(_OPT_IN_PYTEST_INI, encoding="utf-8")
+    (tmp_path / "test_consumer.py").write_text(_OPT_IN_TEST, encoding="utf-8")
+    result = _consumer_run(tmp_path, *_without_the_entry_point(), "test_consumer.py")
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_importing_the_kit_imports_no_pytest() -> None:
@@ -90,7 +252,7 @@ def test_the_plugin_exports_its_fixture_names() -> None:
 
     assert set(pytest_plugin.__all__) == {
         "FakeMiniserverFactory",
-        "client_session",
+        "miniserver_client_session",
         "fake_miniserver",
         "fake_miniserver_config",
         "fake_miniserver_factory",
@@ -254,7 +416,7 @@ _CLI_APPLICATION: Final = ROOT / "src" / "aioloxone" / "cli" / "__init__.py"
 
 
 def test_client_session_is_created_exactly_once_in_src() -> None:
-    """§8.6: the text ``ClientSession(`` occurs once in ``src/``, in the plugin's ``client_session`` fixture."""
+    """§8.6: the text ``ClientSession(`` occurs once in ``src/``, in the kit's session fixture."""
     hits = [
         (path, number, line)
         for path in sorted((ROOT / "src").rglob("*.py"))
@@ -270,7 +432,7 @@ def test_client_session_is_created_exactly_once_in_src() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.AsyncFunctionDef) and node.lineno <= number <= (node.end_lineno or node.lineno)
     )
-    assert owner.name == "client_session"
+    assert owner.name == "miniserver_client_session"
 
 
 def test_the_cli_application_creates_its_session_in_one_function_only() -> None:
@@ -286,18 +448,20 @@ def test_the_cli_application_creates_its_session_in_one_function_only() -> None:
     assert owner.name == "_http"
 
 
-async def test_the_plugin_client_session_is_open_during_the_test(client_session: aiohttp.ClientSession) -> None:
-    assert isinstance(client_session, aiohttp.ClientSession)
-    assert not client_session.closed
+async def test_the_plugin_client_session_is_open_during_the_test(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
+    assert isinstance(miniserver_client_session, aiohttp.ClientSession)
+    assert not miniserver_client_session.closed
 
 
 class TestAConsumerOverridesClientSession:
-    """§8.6: a consumer's own ``client_session`` reaches the harness, and the kit never closes it."""
+    """§8.6: a consumer's own ``miniserver_client_session`` reaches the harness, and the kit never closes it."""
 
     sessions: ClassVar[list[aiohttp.ClientSession]] = []
 
     @pytest.fixture
-    async def client_session(self) -> AsyncIterator[aiohttp.ClientSession]:
+    async def miniserver_client_session(self) -> AsyncIterator[aiohttp.ClientSession]:
         session = aiohttp.ClientSession()
         self.sessions.append(session)
         yield session

@@ -1,0 +1,51 @@
+WP-P.9 owner patch 61: the sdist carries a test suite that runs (finding L-M9).
+
+``[tool.hatch.build.targets.sdist]`` lists what a packager gets, and its comment
+already says the sdist ships the library's own tests so a distribution can run
+them against the built package. They could not be run: ``tests/r3/`` imports
+``tests/provenance/git_env.py`` and ``tests/meta/guard_chain.py``, drives
+``scripts/r3/`` and reads ``docs/rework/queue/RUN-R.3.md``, none of which ship,
+so every module of it failed at collection in an extracted archive:
+
+    ERROR tests/r3/test_dispatch.py - FileNotFoundError: .../tests/provenance/git_env.py
+
+That directory judges this repository's lane dispatch, not the library, so it
+leaves the archive beside ``tests/provenance/`` and ``tests/meta/``. The other
+sdist-only failures were in the tests rather than the list and are fixed in the
+work package: the artefact checks load ``scripts/check_package_contents.py`` on
+demand and skip when it is absent, and the tests that compare against the
+interface snapshots, ``.gitleaks.toml``, ``docs/corpus.md`` or
+``docs/transport.md`` skip with a reason. ``ci.yaml``'s ``sdist`` job (patch 62)
+runs the extracted suite, so this list cannot quietly rot again.
+
+``pyproject.toml`` is an owner-only path, so this is delivered here and never
+applied by an agent. Base: ``main`` ``137717d``.
+
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -103,6 +103,16 @@
+ # evidence, but it does not ship: a downstream packager has no use for it and
+ # PyPI is public. A recorded entry is excluded by its own path, so the next one
+ # gets its own line here (and in `scripts/check_package_contents.py`).
++#
++# Finding L-M9 (WP-P.9): the shipped suite has to *run*. `tests/r3/` drives
++# `scripts/r3/`, `tests/provenance/git_env.py` and `tests/meta/guard_chain.py`
++# and its runbook under `docs/rework/queue/`, none of which ship, so its modules
++# failed at import in an extracted archive. It judges lane dispatch in this
++# repository, not the library, so it stays out - and `ci.yaml`'s `sdist` job now
++# runs the extracted suite, which is what keeps this list honest. The rest of the
++# suite either runs as shipped or skips with a reason where it reads a file this
++# list keeps out (the interface snapshots, `.gitleaks.toml`, `docs/corpus.md`,
++# `docs/transport.md`, `scripts/`).
+ include = [
+     "/src",
+     "/tests",
+@@ -119,6 +129,7 @@
+ exclude = [
+     "/tests/provenance",
+     "/tests/meta",
++    "/tests/r3",
+     "/tests/test_check_coverage.py",
+     "/tests/corpus/house-2026-11-11",
+ ]

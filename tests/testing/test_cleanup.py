@@ -33,13 +33,13 @@ def _refuses(port: int) -> bool:
 
 
 async def test_stop_frees_the_port_and_returns_the_task_count_to_baseline(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
 ) -> None:
     baseline = len(asyncio.all_tasks())
     fake = FakeMiniserver(FakeMiniserverConfig(seed=1, auth_deadline=30))
     await fake.start()
     port = int(fake.url.rsplit(":", 1)[1])
-    client = await RawClient(client_session, fake).open()
+    client = await RawClient(miniserver_client_session, fake).open()
     await client.authenticate()
     await client.enable_status()
     fake.inject(Fault.REPLY_DELAY, seconds=30)
@@ -91,10 +91,10 @@ async def test_the_factory_stops_every_fake() -> None:
     await factory.aclose()
 
 
-async def test_the_connection_counter_counts_websockets(client_session: aiohttp.ClientSession) -> None:
+async def test_the_connection_counter_counts_websockets(miniserver_client_session: aiohttp.ClientSession) -> None:
     async with run_fake_miniserver(FakeMiniserverConfig(seed=4)) as fake:
         for _ in range(2):
-            client = await RawClient(client_session, fake).open()
+            client = await RawClient(miniserver_client_session, fake).open()
             await client.close()
         assert fake.connections_opened == 2
         await asyncio.sleep(0.05)
@@ -115,9 +115,9 @@ async def test_the_default_fixture_serves_the_synthetic_device(fake_miniserver: 
     assert fake_miniserver.states[INFO_STATE_UUID] == 21.5
 
 
-async def test_a_frame_for_a_closed_socket_is_dropped(client_session: aiohttp.ClientSession) -> None:
+async def test_a_frame_for_a_closed_socket_is_dropped(miniserver_client_session: aiohttp.ClientSession) -> None:
     async with run_fake_miniserver(FakeMiniserverConfig(seed=5)) as fake:
-        client = await RawClient(client_session, fake).open()
+        client = await RawClient(miniserver_client_session, fake).open()
         await client.authenticate()
         await client.enable_status()
         fake.inject(Fault.CLOSE_4004)
@@ -130,9 +130,9 @@ async def test_a_frame_for_a_closed_socket_is_dropped(client_session: aiohttp.Cl
         assert client.ws.close_code == 4004
 
 
-async def test_a_binary_frame_from_a_client_is_ignored(client_session: aiohttp.ClientSession) -> None:
+async def test_a_binary_frame_from_a_client_is_ignored(miniserver_client_session: aiohttp.ClientSession) -> None:
     async with run_fake_miniserver(FakeMiniserverConfig(seed=6)) as fake:
-        client = await RawClient(client_session, fake).open()
+        client = await RawClient(miniserver_client_session, fake).open()
         assert client.ws is not None
         await client.ws.send_bytes(b"\x03\x00")
         await client.send("keepalive")

@@ -361,24 +361,39 @@ action stays red) [P]. The login command additionally carries the
 across client implementations — so those two arguments are not
 compared; user and permission are [P].
 
-## 7. pytest plugin and the pairing (N1, accepted as is)
+## 7. pytest plugin and the pairing (N1, L-M19)
 
-7.1 The fixtures ship through the `pytest11` entry point named
-`aioloxone`: installing the package gives any consumer the fixtures
-`fake_miniserver` (function scope, running, synthetic default device),
-`fake_miniserver_config` (its config, steerable per module), and
+7.1 The fixtures are **opt-in**, and the distribution declares no
+`pytest11` entry point [P — WP-P.9 finding L-M19, which supersedes
+decision N2's delivery mechanism: installing a library must not add a
+plugin to someone else's pytest run, and Home Assistant core's suite is
+exactly such a run]. A consumer names the module in its own
+`conftest.py`:
+
+```python
+pytest_plugins = ["aioloxone.testing.pytest_plugin"]
+```
+
+and gets `fake_miniserver` (function scope, running, synthetic default
+device), `fake_miniserver_config` (its config, steerable per module),
 `fake_miniserver_factory` (more devices; every fake stopped on
-teardown) [P — owner decision N2's delivery mechanism].
+teardown), `miniserver_client_session` (§8.6) and `miniserver_harness`
+(§8.4). The plugin module is the only place in the kit that imports
+`pytest` (and `pytest_asyncio`, for §7.2's reason), so the opt-in costs
+a consumer nothing until it names it.
 
-7.2 The library's own suite must **not** load the plugin through the
-entry point — an entry-point plugin is imported before coverage
-measurement starts and would measure the shipped kit at zero. The
-pairing is therefore a rule with two halves that stay together: the
-root conftest declares the plugin module explicitly, and the addopts
-carry `-p no:aioloxone` [P — owner decision N1, accepted as is;
-dropping either half silently empties the kit's coverage, and the
-pairing is guarded by a meta-test that fails when only one half is
-present].
+7.2 The fixtures are declared with `pytest_asyncio.fixture`, not with a
+bare `@pytest.fixture` over an `async def`, so they work in
+pytest-asyncio's `strict` mode as well as in `auto`: which mode a
+consumer's suite runs in is not the kit's business [P — WP-P.9; before
+this, a strict-mode consumer was told to set `asyncio_mode = "auto"`].
+A consumer's own *tests* still need a mark or `auto` mode, which is the
+host suite's choice, not the kit's. This repository's own suite loads the
+plugin the way a consumer does — from the root `conftest.py` — so the
+plugin is imported after coverage measurement starts and the shipped
+kit's coverage is the real one [P — owner decision N1, unchanged in
+substance]; there is no entry point left to switch off, so `addopts` no
+longer carries `-p no:aioloxone`.
 
 ## 8. The integration harness ships here (N2)
 
@@ -428,11 +443,11 @@ in the last column — this table renames nothing and states no rule.
 | assert what the device received | `harness.sent` → tuple of `SentCommand` (decrypted) | §5.1 — a read-only view, never a list the test appends to |
 | break the connection on purpose | `harness.inject(fault, **params)`, `harness.clear_faults()` | §4's `Fault` enum is the enumeration: `Fault.DROP_TCP`, `Fault.STALL`, `Fault.CLOSE_4003` … `Fault.CLOSE_4008`, `Fault.CLOSE_CODE(code=…)` |
 | answer a route the kit does not model | `harness.fake.add_handler(prefix, fn)` | §5.4 |
-| as a fixture | `miniserver_harness` (function scope, yielded by the `aioloxone` `pytest11` plugin beside §7.1's three kit fixtures), already set up and torn down; it requests the plugin's `client_session` fixture for its client session | §7.1's mechanism, §8.2's teardown ownership, §8.6 |
-| bring its own `aiohttp.ClientSession` to the fixture | override `client_session` (function scope) in the consumer's `conftest.py` | §8.6 — the one kit fixture name a consumer **may** redefine |
+| as a fixture | `miniserver_harness` (function scope, yielded by `aioloxone.testing.pytest_plugin` beside §7.1's three kit fixtures), already set up and torn down; it requests the plugin's `miniserver_client_session` fixture for its client session | §7.1's mechanism, §8.2's teardown ownership, §8.6 |
+| bring its own `aiohttp.ClientSession` to the fixture | override `miniserver_client_session` (function scope) in the consumer's `conftest.py` | §8.6 — the one kit fixture name a consumer **may** redefine, and the name carries the kit's prefix so a consumer's own `client_session` is never shadowed (§7.1) |
 
 **Extending the fixture without shadowing it** [P]: apart from
-`client_session` (§8.6), a consumer extends
+`miniserver_client_session` (§8.6), a consumer extends
 `miniserver_harness` by *requesting* it and returning something derived
 — `def loxone_harness(miniserver_harness, hass): …` — under the
 consumer's own prefix. Redefining `miniserver_harness` (or
@@ -476,20 +491,25 @@ A pytest fixture has no caller to borrow a session from, so exactly one
 place in `src/` may create one:
 
 * the pytest plugin (`src/aioloxone/testing/pytest_plugin.py`) ships a
-  function-scope fixture `client_session` that opens **one**
+  function-scope fixture `miniserver_client_session` that opens **one**
   `aiohttp.ClientSession` per test, yields it, and closes it in its own
-  teardown, after the harness has torn down;
-* `miniserver_harness` requests `client_session` and hands it to
-  `run_harness(client_session=…)`; it never opens a session itself;
-* `client_session` is **overridable**: a consumer that defines its own
-  `client_session` fixture in a `conftest.py` hands the harness its own
-  session (Home Assistant's test session, say). The consumer's fixture
-  then owns that session, and the kit never closes it;
+  teardown, after the harness has torn down. The name carries the kit's
+  prefix on purpose: `client_session` is the name Home Assistant's own
+  test harness uses, and a kit that shipped that name would shadow it in
+  every suite that opted in (finding L-M19);
+* `miniserver_harness` requests `miniserver_client_session` and hands it
+  to `run_harness(client_session=…)` — the *keyword* keeps that name, it
+  is the harness's API, not the fixture's; it never opens a session
+  itself;
+* `miniserver_client_session` is **overridable**: a consumer that defines
+  its own fixture of that name in a `conftest.py` hands the harness its
+  own session (Home Assistant's test session, say). The consumer's
+  fixture then owns that session, and the kit never closes it;
 * nothing else in the *library* creates a `ClientSession`: not the
   harness, not the fake, not a helper. A guard test (the `testing` lane's,
   beside the plugin tests) pins it: across `src/`, outside the CLI module
   below, the text `ClientSession(` occurs **exactly once**, in
-  `pytest_plugin.py`'s `client_session` fixture.
+  `pytest_plugin.py`'s `miniserver_client_session` fixture.
 * **The CLI application owns its session** (WP-A.15). The `aioloxone`
   command line (`src/aioloxone/cli/`) is an application, not library code:
   it has no caller to borrow a session from, so it creates its one

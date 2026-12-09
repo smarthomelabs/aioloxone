@@ -284,6 +284,10 @@ def _cell(value: object) -> str:
     return f"`{value}`" if isinstance(value, str) else str(value)
 
 
+@pytest.mark.skipif(
+    not (_ROOT / "docs/transport.md").exists(),
+    reason="docs/transport.md is repository documentation and does not ship in the sdist (finding L-M9)",
+)
 def test_the_documentation_table_is_the_policy_table() -> None:
     """Transport §10: the consumer documentation table cannot drift from ``POLICY_ROWS``."""
     text = (_ROOT / "docs/transport.md").read_text(encoding="utf-8")

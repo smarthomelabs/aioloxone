@@ -76,10 +76,10 @@ class ScaledClock:
 
 
 def _harnessed(
-    client_session: aiohttp.ClientSession, window: float = 2.0, **config: Any
+    miniserver_client_session: aiohttp.ClientSession, window: float = 2.0, **config: Any
 ) -> AbstractAsyncContextManager[MiniserverHarness]:
     return run_harness(
-        client_session=client_session,
+        client_session=miniserver_client_session,
         config=FakeMiniserverConfig(seed=9, **config),
         initial_tables_window=window,
     )
@@ -112,9 +112,9 @@ async def make_fake() -> AsyncIterator[Callable[..., Awaitable[FakeMiniserver]]]
         await fake.stop()
 
 
-async def _stored_token(client_session: aiohttp.ClientSession, fake: FakeMiniserver) -> TokenData:
+async def _stored_token(miniserver_client_session: aiohttp.ClientSession, fake: FakeMiniserver) -> TokenData:
     tokens: list[TokenData] = []
-    async with run_harness(client_session=client_session, fake=fake) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake) as harness:
         harness.session.subscribe_events(
             lambda event: tokens.append(event.token) if isinstance(event, TokenChanged) else None
         )
@@ -144,9 +144,9 @@ def test_escalate_vectors(case: dict[str, Any]) -> None:
 # -- tables and the structure ----------------------------------------------------------------
 
 
-async def test_kit_empty_table_window(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_empty_table_window(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-empty-table-window``: announced-empty value and text tables complete the pass; empty house."""
-    async with _harnessed(client_session, states={}, announce_empty_tables=True) as harness:
+    async with _harnessed(miniserver_client_session, states={}, announce_empty_tables=True) as harness:
         await harness.setup()
         assert harness.session.state is ConnectionState.CONNECTED
         snapshot = harness.session.snapshot()
@@ -155,17 +155,17 @@ async def test_kit_empty_table_window(client_session: aiohttp.ClientSession) -> 
 
 
 async def test_kit_empty_table_window_without_the_announcement_times_out(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
 ) -> None:
-    async with _harnessed(client_session, window=0.3, states={}) as harness:
+    async with _harnessed(miniserver_client_session, window=0.3, states={}) as harness:
         await harness.session.connect()
         with pytest.raises(LoxoneTimeoutError):
             await harness.session.start_updates()
 
 
-async def test_kit_ack_after_tables(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_ack_after_tables(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-ack-after-tables``: the ack after the first table, and the pass **completes** (CONNECTED)."""
-    async with _harnessed(client_session, window=0.5, ack_after_tables=True) as harness:
+    async with _harnessed(miniserver_client_session, window=0.5, ack_after_tables=True) as harness:
         await harness.setup()
         assert harness.session.state is ConnectionState.CONNECTED
         snapshot = harness.session.snapshot()
@@ -173,7 +173,9 @@ async def test_kit_ack_after_tables(client_session: aiohttp.ClientSession) -> No
         assert snapshot.states[INFO_STATE_UUID].value == 21.5
 
 
-async def test_harness_push_weather_arrives_as_a_weather_event(client_session: aiohttp.ClientSession) -> None:
+async def test_harness_push_weather_arrives_as_a_weather_event(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
     """``push_weather``: the fake's identifier-7 table reaches the client as a ``WeatherEvent`` (testing §5.2).
 
     Subscribed before the push, so the wait is only satisfied by the pushed
@@ -197,7 +199,7 @@ async def test_harness_push_weather_arrives_as_a_weather_event(client_session: a
         )
         for index in range(3)
     )
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         events: list[WeatherEvent] = []
         harness.session.subscribe_events(
             lambda event: events.append(event) if isinstance(event, WeatherEvent) else None
@@ -211,26 +213,26 @@ async def test_harness_push_weather_arrives_as_a_weather_event(client_session: a
 
 
 @pytest.mark.parametrize("identifier", [0, 1])
-async def test_kit_file_identifier(client_session: aiohttp.ClientSession, identifier: int) -> None:
+async def test_kit_file_identifier(miniserver_client_session: aiohttp.ClientSession, identifier: int) -> None:
     """``kit-file-identifier-0``: the download completes under identifier 0 or 1, bytes intact."""
-    async with _harnessed(client_session, file_identifier=identifier) as harness:
+    async with _harnessed(miniserver_client_session, file_identifier=identifier) as harness:
         await harness.session.connect()
         assert harness.session.structure.last_modified == harness.fake.last_modified
         assert len(harness.session.structure.controls) == 5
 
 
 @pytest.mark.parametrize("text", ["garbage, not JSON", '["not", "a structure"]'])
-async def test_kit_structure_text(client_session: aiohttp.ClientSession, text: str) -> None:
+async def test_kit_structure_text(miniserver_client_session: aiohttp.ClientSession, text: str) -> None:
     """``kit-structure-text``, client half: a file answer that is not the structure fails the pass."""
-    async with _harnessed(client_session, structure_text=text) as harness:
+    async with _harnessed(miniserver_client_session, structure_text=text) as harness:
         with pytest.raises(LoxoneConnectionError):
             await harness.session.connect()
         assert "data" in _routes(harness.fake)
 
 
-async def test_kit_bootstrap_routes(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_bootstrap_routes(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-bootstrap-routes``: one ordinary setup() records the documented order and nothing else."""
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.setup()
         sent = [command for command in harness.sent if command.route != "keepalive"]
         assert [command.route for command in sent] == [
@@ -254,14 +256,14 @@ async def test_kit_bootstrap_routes(client_session: aiohttp.ClientSession) -> No
 
 
 async def test_kit_stale_key_retry_strict(
-    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+    miniserver_client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
     """``kit-stale-key-retry`` (strict): the first 401 costs exactly one fresh-key retry; the token survives."""
     fake = await make_fake()
-    token = await _stored_token(client_session, fake)
+    token = await _stored_token(miniserver_client_session, fake)
     fake.config.ll_code_401 = LlCode401(count=1)  # the one 401 the strict device answers
     start = len(fake.sent)
-    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake, token=token) as harness:
         await harness.session.connect()
         assert harness.session.token is not None
         assert harness.session.token.token == token.token
@@ -276,13 +278,13 @@ async def test_kit_stale_key_retry_strict(
 
 
 async def test_kit_stale_key_retry_reusable_key(
-    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+    miniserver_client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
     """``kit-stale-key-retry`` (``stale_key_401_after=2``): no retry is needed and none happens."""
     fake = await make_fake(stale_key_401_after=2)
-    token = await _stored_token(client_session, fake)
+    token = await _stored_token(miniserver_client_session, fake)
     start = len(fake.sent)
-    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake, token=token) as harness:
         await harness.session.connect()
     routes = _routes(fake, start)
     assert routes.count("authwithtoken") == 1
@@ -290,13 +292,13 @@ async def test_kit_stale_key_retry_reusable_key(
 
 
 async def test_kit_one_time_key(
-    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+    miniserver_client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
     """``kit-one-time-key``: every token-hash command of a pass rides its own key; none reuses one."""
     fake = await make_fake()
-    token = await _stored_token(client_session, fake)
+    token = await _stored_token(miniserver_client_session, fake)
     start = len(fake.sent)
-    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake, token=token) as harness:
         await harness.setup()
         await harness.session.kill_token()
     routes = _routes(fake, start)
@@ -310,7 +312,7 @@ async def test_kit_one_time_key(
 
 
 async def test_kit_file_fetch_autht(
-    client_session: aiohttp.ClientSession,
+    miniserver_client_session: aiohttp.ClientSession,
     make_fake: Callable[..., Awaitable[FakeMiniserver]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -323,7 +325,7 @@ async def test_kit_file_fetch_autht(
     caplog.set_level(logging.DEBUG)
     fake = await make_fake()
     fake.add_file("camimage/0f1e/123", b"\xff\xd8fake-jpeg", content_type="image/jpeg")
-    async with run_harness(client_session=client_session, fake=fake) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake) as harness:
         await harness.session.connect()
         body, content_type = await harness.session.fetch_file("camimage/0f1e/123")
     assert (body, content_type) == (b"\xff\xd8fake-jpeg", "image/jpeg")
@@ -335,13 +337,13 @@ async def test_kit_file_fetch_autht(
     assert "123" not in caplog.text
 
 
-async def test_kit_sys_info_rides_the_token_form(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_sys_info_rides_the_token_form(miniserver_client_session: aiohttp.ClientSession) -> None:
     """The session authenticates ``sys_info`` like the file family: plain getkey, then ``?autht=`` (LC-L.1-1).
 
     Owner decision of 2026-11-20: the diagnostics read rides the same HTTP token
     form as ``fetch_file``; whether devices answer that form is **LC-L.1-1**.
     """
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         await harness.session.sys_info()
         http_routes = [command.route for command in harness.fake.sent if command.transport == "http"]
@@ -349,42 +351,46 @@ async def test_kit_sys_info_rides_the_token_form(client_session: aiohttp.ClientS
     assert http_routes[-2] == "jdev/sys/getkey"  # a fresh one-time key immediately before the read
 
 
-async def test_kit_sys_info_returns_the_raw_text(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_sys_info_returns_the_raw_text(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``sys_info`` hands out the raw ``/jdev/sys/info`` text unchanged, BOM included (transport §5.7)."""
     payload = '﻿<?xml version="1.0"?><MiniserverInfo Version="17.0.0.0"/>'
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         harness.fake.set_sys_info(payload)
         assert await harness.session.sys_info() == payload  # BOM (U+FEFF) preserved, unparsed
 
 
-async def test_kit_sys_info_default_carries_a_bom(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_sys_info_default_carries_a_bom(miniserver_client_session: aiohttp.ClientSession) -> None:
     """The fake's default diagnostics answer is the BOM-prefixed XML tree the client passes through."""
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         text = await harness.session.sys_info()
     assert text.startswith("﻿")
     assert "MiniserverInfo" in text
 
 
-async def test_kit_file_fetch_serves_the_registered_content_type(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_file_fetch_serves_the_registered_content_type(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
     """The fake answers a registered file with the content type it was registered with, not a fixed one (review 9)."""
 
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         harness.fake.add_file("camimage/0f1e/ping", b"\x89PNG", content_type="image/png")
         body, content_type = await harness.session.fetch_file("camimage/0f1e/ping")
     assert (body, content_type) == (b"\x89PNG", "image/png")
 
 
-async def test_kit_sys_info_refusal_knob_raises_command_rejected(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_sys_info_refusal_knob_raises_command_rejected(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
     """``fake.set_read_refusal(403)`` makes the client see LC-L.1-1's refusal end to end.
 
     The fake answers the token-form read with the observed 66-byte HTTP 200
     envelope; the client turns it into ``LoxoneCommandRejected`` carrying the
     code, and clearing the knob restores the raw text.
     """
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         harness.fake.set_read_refusal(403)
         with pytest.raises(LoxoneCommandRejected) as refused:
@@ -395,9 +401,11 @@ async def test_kit_sys_info_refusal_knob_raises_command_rejected(client_session:
         assert "MiniserverInfo" in await harness.session.sys_info()
 
 
-async def test_kit_file_fetch_refusal_knob_raises_command_rejected(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_file_fetch_refusal_knob_raises_command_rejected(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
     """The same knob refuses a registered device file; clearing it serves the bytes again."""
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         await harness.session.connect()
         harness.fake.add_file("camimage/0f1e/456", b"\xff\xd8fake-jpeg", content_type="image/jpeg")
         harness.fake.set_read_refusal(403)
@@ -410,14 +418,14 @@ async def test_kit_file_fetch_refusal_knob_raises_command_rejected(client_sessio
 
 
 async def test_kit_revoke_token(
-    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+    miniserver_client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
     """``kit-revoke-token``, client half: a revoked stored token is refused; the pass falls back to the password."""
     fake = await make_fake()
-    token = await _stored_token(client_session, fake)
+    token = await _stored_token(miniserver_client_session, fake)
     fake.revoke_token(token.token)
     start = len(fake.sent)
-    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+    async with run_harness(client_session=miniserver_client_session, fake=fake, token=token) as harness:
         await harness.session.connect()
         assert harness.session.token is not None
         assert harness.session.token.token != token.token
@@ -426,19 +434,19 @@ async def test_kit_revoke_token(
 
 @pytest.mark.parametrize("weak", [True, False])
 async def test_kit_unsecure_pass(
-    client_session: aiohttp.ClientSession, caplog: pytest.LogCaptureFixture, *, weak: bool
+    miniserver_client_session: aiohttp.ClientSession, caplog: pytest.LogCaptureFixture, *, weak: bool
 ) -> None:
     """``kit-unsecure-pass``, client half: the weak-password warning once when on, never when off."""
     caplog.set_level(logging.DEBUG)
-    async with _harnessed(client_session, unsecure_pass=weak) as harness:
+    async with _harnessed(miniserver_client_session, unsecure_pass=weak) as harness:
         await harness.setup()
         await harness.session.kill_token()
     assert caplog.text.count("password as weak") == (1 if weak else 0)
 
 
-async def test_kit_ll_code_target(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_ll_code_target(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-ll-code-target``, client half: a fault armed between passes answers the next pass's token command."""
-    async with _harnessed(client_session) as harness:
+    async with _harnessed(miniserver_client_session) as harness:
         harness.inject(Fault.LL_CODE_503)
         with pytest.raises(LoxoneConnectionError):
             await harness.session.connect()
@@ -487,11 +495,13 @@ async def _run_until(harness: MiniserverHarness, predicate: Callable[[], bool], 
     )
 
 
-async def test_kit_401_quiet_retry_reconnects_without_escalating(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_401_quiet_retry_reconnects_without_escalating(
+    miniserver_client_session: aiohttp.ClientSession,
+) -> None:
     """``kit-401-quiet-retry``, first half: ``ll_code_401(count=3)`` is retried quietly, then CONNECTED."""
     config = FakeMiniserverConfig(seed=9, ll_code_401=LlCode401(count=3))
     async with run_harness(
-        client_session=client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
+        client_session=miniserver_client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
     ) as harness:
         events: list[object] = []
         harness.session.subscribe_events(events.append)
@@ -501,11 +511,11 @@ async def test_kit_401_quiet_retry_reconnects_without_escalating(client_session:
         assert not [event for event in events if isinstance(event, AuthRequired)]
 
 
-async def test_kit_401_quiet_retry_escalates_once_and_stops(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_401_quiet_retry_escalates_once_and_stops(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-401-quiet-retry``, second half: a stretch past 5 failures and 300 s escalates once and stops."""
     config = FakeMiniserverConfig(seed=9, ll_code_401=LlCode401(count=1000))
     async with run_harness(
-        client_session=client_session, config=config, clock=ScaledClock(ESCALATION_CLOCK_FACTOR)
+        client_session=miniserver_client_session, config=config, clock=ScaledClock(ESCALATION_CLOCK_FACTOR)
     ) as harness:
         events: list[object] = []
         harness.session.subscribe_events(events.append)
@@ -519,9 +529,9 @@ async def test_kit_401_quiet_retry_escalates_once_and_stops(client_session: aioh
         assert _routes(harness.fake).count("jdev/sys/getjwt") == logins  # it stopped
 
 
-async def test_kit_keyexchange_401_in_one_pass(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_keyexchange_401_in_one_pass(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-keyexchange-401``: connection class, ``public-key-stale``, no in-pass retry or re-fetch."""
-    async with _harnessed(client_session, keyexchange_401=True) as harness:
+    async with _harnessed(miniserver_client_session, keyexchange_401=True) as harness:
         with pytest.raises(LoxoneConnectionError) as caught:
             await harness.session.connect()
         assert not isinstance(caught.value, LoxoneAuthError)
@@ -531,7 +541,7 @@ async def test_kit_keyexchange_401_in_one_pass(client_session: aiohttp.ClientSes
         assert routes.count("jdev/sys/getPublicKey") == 1
 
 
-async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.ClientSession) -> None:
+async def test_kit_keyexchange_401_counts_across_passes(miniserver_client_session: aiohttp.ClientSession) -> None:
     """``kit-keyexchange-401``: repeated passes count against ``PUBLIC_KEY_FAILURE_LIMIT`` (auth §2.6, §4.10).
 
     The transport exposes no public read-out of the count, so the auth machine's
@@ -541,7 +551,7 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
 
     config = FakeMiniserverConfig(seed=9)
     async with run_harness(
-        client_session=client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
+        client_session=miniserver_client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
     ) as harness:
 
         def exchanges() -> int:

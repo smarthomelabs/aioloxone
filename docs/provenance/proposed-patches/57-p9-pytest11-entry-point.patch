@@ -1,0 +1,89 @@
+WP-P.9 owner patch 57: remove the ``pytest11`` entry point (finding L-M19).
+
+Installing ``aioloxone`` used to register ``aioloxone.testing.pytest_plugin`` as
+a ``pytest11`` entry point, so the shipped fake-Miniserver fixtures loaded into
+every pytest run on a machine that had the library installed - Home Assistant
+core's suite included, where the kit's generic ``client_session`` fixture could
+collide with the host's own. A test kit is not a reason for a library to join
+someone else's test run; a consumer opts in by naming the module in its own
+``conftest.py``:
+
+    pytest_plugins = ["aioloxone.testing.pytest_plugin"]
+
+That is also how this repository's own suite loads it, so the suite and a
+consumer reach the fixtures through one mechanism. The fixtures are declared
+with ``pytest_asyncio.fixture`` in the same work package, so naming the plugin
+is the whole setup on the consumer side (no ``asyncio_mode = "auto"`` needed for
+the fixtures). ``addopts`` loses ``-p no:aioloxone``, which switched off an
+entry point that no longer exists.
+
+``pyproject.toml`` and ``conftest.py`` are owner-only paths, so this is
+delivered here and never applied by an agent. The root ``conftest.py`` half only
+changes a comment: the ``pytest_plugins`` line it documents already reads that
+way. Base: ``main`` ``137717d``.
+
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -41,12 +41,14 @@
+ Changelog = "https://github.com/smarthomelabs/aioloxone/blob/main/CHANGELOG.md"
+ Issues = "https://github.com/smarthomelabs/aioloxone/issues"
+
+-# The fake-Miniserver fixtures (WP-A.5) ship with the library: installing
+-# aioloxone is all a consumer needs for `fake_miniserver` and
+-# `fake_miniserver_factory`.  Only aioloxone.testing.pytest_plugin imports
+-# pytest, so importing the library never pulls in a test dependency.
+-[project.entry-points.pytest11]
+-aioloxone = "aioloxone.testing.pytest_plugin"
++# The fake-Miniserver fixtures (WP-A.5) ship with the library, but they are not
++# a `pytest11` entry point (finding L-M19, WP-P.9): an entry-point plugin loads
++# into every pytest run on a machine that happens to have aioloxone installed -
++# Home Assistant core's own suite included, where a kit fixture name can collide
++# with the host suite's. A consumer opts in, in its own conftest.py:
++#     pytest_plugins = ["aioloxone.testing.pytest_plugin"]
++# Only aioloxone.testing.pytest_plugin imports pytest, so importing the library
++# never pulls in a test dependency.
+
+ [dependency-groups]
+ # Dev-only: nothing here is a runtime dependency (AGENTS.md "Never": a runtime
+@@ -194,10 +196,11 @@
+ testpaths = ["tests"]
+ asyncio_mode = "auto"
+ asyncio_default_fixture_loop_scope = "function"
+-# ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
+-# conftest instead of the pytest11 entry point, because an entry-point plugin
+-# is imported before pytest-cov starts measuring (see conftest.py).
+-addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered -p no:aioloxone"
++# The shipped fixtures reach this suite the way they reach a consumer: the root
++# conftest names the plugin module (no `pytest11` entry point exists since
++# 0.2.0, finding L-M19), so the plugin is imported after pytest-cov starts
++# measuring and the kit's coverage is the real one.
++addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered"
+ markers = [
+     "slow: long-running tests, deselected by the fast prek subset (pytest-fast)",
+ ]
+diff --git a/conftest.py b/conftest.py
+--- a/conftest.py
++++ b/conftest.py
+@@ -2,15 +2,12 @@
+
+ Two things here, both about the shipped fake-Miniserver fixtures:
+
+-``aioloxone.testing.pytest_plugin`` is registered as a ``pytest11`` entry point,
+-so a *consumer* gets ``fake_miniserver`` by installing the library.  For this
+-repository's own suite that early import is wrong for two reasons: the suite
+-must load the fixtures the way its own code does rather than through package
+-metadata, and an entry-point plugin is imported before ``pytest-cov`` starts
+-measuring, which would report the whole testing package as never executed.
+-``-p no:aioloxone`` (in ``addopts``) switches the auto-load off here; loading
+-the plugin from this file keeps the fixtures and the coverage honest, and
+-``tests/testing/test_plugin.py`` still asserts the entry point is registered.
++``aioloxone.testing.pytest_plugin`` is not a ``pytest11`` entry point, so
++installing the library never loads it into someone else's pytest run (finding
++L-M19, WP-P.9): a consumer names the module in its own ``conftest.py``, and so
++does this one.  Naming it is also what keeps the kit's coverage honest — the
++plugin is imported after ``pytest-cov`` starts measuring, so
++``tests/testing/test_plugin.py`` can read the shipped fixture code as executed.
+ """
+
+ import os

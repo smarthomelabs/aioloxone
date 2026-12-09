@@ -413,6 +413,19 @@ def _snapshot_param(arg: ast.arg, kind: str, *, has_default: bool) -> tuple[str,
     return (arg.arg, kind, has_default, None if raw in (None, "Incomplete") else _normalise(raw))
 
 
+_SNAPSHOT_FILE = Path("docs/provenance/interface/aioloxone/errors.pyi")
+
+#: ``docs/provenance/interface/`` is repository evidence - the frozen API
+#: snapshots this package is compared against - and it does not ship in the
+#: sdist (WP-P.9, finding L-M9). In a checkout these run; in an extracted sdist
+#: they skip with a reason instead of failing on a missing file, so the archive's
+#: own suite stays green for a packager.
+_NEEDS_THE_SNAPSHOT = pytest.mark.skipif(
+    not _SNAPSHOT_FILE.exists(), reason="the interface snapshots are repository evidence and do not ship in the sdist"
+)
+
+
+@_NEEDS_THE_SNAPSHOT
 def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
     """Every class, base and ``__init__`` signature the snapshot gives, compared.
 
@@ -439,6 +452,7 @@ def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
                 assert snap_param[3] == live_param[3], f"{name}.__init__({snap_param[0]}) annotation drifted"
 
 
+@_NEEDS_THE_SNAPSHOT
 def test_the_error_module_exports_the_snapshot_list_exactly() -> None:
     """``errors.__all__`` is the snapshot's list — no dropped name, no extra one."""
     tree = ast.parse(ERRORS_PYI.read_text(encoding="utf-8"))

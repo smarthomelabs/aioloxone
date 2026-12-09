@@ -18,10 +18,12 @@ integration can use them without a dev extra:
   the wire fake (``docs/spec/testing.md`` §12).
 
 Importing this package never imports ``pytest``: the fixtures
-(``fake_miniserver``, ``fake_miniserver_factory``) live in
-:mod:`aioloxone.testing.pytest_plugin` and arrive through the ``pytest11``
-entry point, so a test run gets them by installing ``aioloxone`` and a library
-import stays free of test dependencies.
+(``fake_miniserver``, ``fake_miniserver_factory``, ``miniserver_client_session``,
+``miniserver_harness``) live in :mod:`aioloxone.testing.pytest_plugin`, which a
+consumer names in its own ``conftest.py`` (``pytest_plugins =
+["aioloxone.testing.pytest_plugin"]``). There is no ``pytest11`` entry point, so
+installing the library adds no plugin to anyone else's test run (finding L-M19),
+and a library import stays free of test dependencies.
 
 Usage from the library and from the integration:
 

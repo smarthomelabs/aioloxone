@@ -165,6 +165,19 @@ def test_the_defaults_the_snapshot_prints_as_ellipsis_are_the_documented_values(
     assert control != replace(control, details={})
 
 
+_SNAPSHOT_DIR = Path("docs/provenance/interface/aioloxone/structure")
+
+#: ``docs/provenance/interface/`` is repository evidence - the frozen API
+#: snapshots this package is compared against - and it does not ship in the
+#: sdist (WP-P.9, finding L-M9). In a checkout these run; in an extracted sdist
+#: they skip with a reason instead of failing on a missing file, so the archive's
+#: own suite stays green for a packager.
+_NEEDS_THE_SNAPSHOT = pytest.mark.skipif(
+    not _SNAPSHOT_DIR.exists(), reason="the interface snapshots are repository evidence and do not ship in the sdist"
+)
+
+
+@_NEEDS_THE_SNAPSHOT
 def test_every_snapshot_field_keeps_its_default_kind() -> None:
     """The committed interface snapshot is binding: each field's default *kind* matches.
 
