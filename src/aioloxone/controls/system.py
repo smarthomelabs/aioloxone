@@ -35,6 +35,7 @@ from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 
+from ._shared import _refuse_unspellable_integer
 from .energy import _decode_record, _decode_records, _RecordField
 
 # The one record decoder of this layer lives in :mod:`aioloxone.controls.energy`.  The
@@ -385,11 +386,19 @@ def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
     gives it no behaviour, so this is the smallest reading of the name and it is
     reported as a spec gap [system.md §Message Center, BLOCKED item of the R.3
     report].  It refuses an empty entry uuid rather than minting an id that would
-    collide for every corrupt entry [README §Arguments out of range].
+    collide for every corrupt entry, and, when a namespace names the id, refuses an
+    integer the interpreter cannot spell rather than leaking the ``ValueError``
+    its spelling would raise
+    [README §Arguments out of range].
     """
     if not entry_uuid:
         msg = "message_center_issue_id needs a non-empty entry uuid"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    if namespace:
+        # The f-string below spells both parts; an integer past the interpreter's
+        # integer-string limit would leak a bare ValueError from that spelling.
+        _refuse_unspellable_integer(entry_uuid)
+        _refuse_unspellable_integer(namespace)
     return f"{namespace}:{entry_uuid}" if namespace else entry_uuid
 
 
@@ -729,7 +738,17 @@ def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     depth, and the three capability flags coerce to booleans with an absent key
     reading false, because they are capability bits [S].
     """
-    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(render_text(payload))
+    if isinstance(payload, Mapping):
+        entry: Mapping[str, object] = payload
+    else:
+        try:
+            text = render_text(payload)
+        except ValueError:
+            # An integer past the interpreter's integer-string limit renders as
+            # no text, like every unreadable value: the reply is refused below
+            # as ``not_an_object`` rather than leaking the bare ValueError.
+            text = ""
+        entry = _object_from_text(text)
     # ``_unwrap_ll`` answers an object on every path here — a text reply that is not one
     # raised ``not_an_object`` above — so the one record of this reply exists.
     return _decode_records(CfgApi, [_unwrap_ll(entry)], _CFG_API_FIELDS)[0]

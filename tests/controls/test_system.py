@@ -334,6 +334,19 @@ def test_issue_id_is_stable_and_namespaced() -> None:
     with pytest.raises(LoxoneArgumentError) as caught:
         message_center_issue_id("")
     assert caught.value.reason == "argument_out_of_range"
+    # An integer past the interpreter's integer-string limit cannot be spelled
+    # into an id either: the f-string would leak the interpreter's ValueError,
+    # so the helper refuses it first with the layer's own word (L.5i).
+    unspellable: Any = 10**4300
+    with pytest.raises(LoxoneArgumentError) as caught:
+        message_center_issue_id("entry-1", namespace=unspellable)
+    assert caught.value.reason == "argument_out_of_range"
+    with pytest.raises(LoxoneArgumentError) as caught:
+        message_center_issue_id(unspellable, namespace="weather")
+    assert caught.value.reason == "argument_out_of_range"
+    # A spellable integer namespace still decodes: the digits ride along.
+    numeric: Any = 123
+    assert message_center_issue_id("entry-1", namespace=numeric) == "123:entry-1"
 
 
 def test_message_center_block_and_entries_command_vector() -> None:
@@ -490,6 +503,15 @@ def test_unreadable_cfg_api_is_a_protocol_error_vector() -> None:
     with pytest.raises(LoxoneProtocolError) as caught:
         parse_cfg_api(case["given"]["text"])
     assert caught.value.reason == case["expect"]["error"]
+
+
+def test_unspellable_cfg_api_integer_is_an_unreadable_reply() -> None:
+    """A hand-built integer past the interpreter's limit is an unreadable reply,
+    not a bare ``ValueError`` from the render detour [L.5i]."""
+    unspellable: Any = 10**4300
+    with pytest.raises(LoxoneProtocolError) as caught:
+        parse_cfg_api(unspellable)
+    assert caught.value.reason == "not_an_object"
 
 
 def test_system_surface_registers_nothing_in_the_area_registry() -> None:
