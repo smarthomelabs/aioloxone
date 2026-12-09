@@ -593,3 +593,142 @@ report-only provenance gate) and the `PROVENANCE_TARGETS="src tests"` gate run
 cache or an empty cache where an offline failure was the point.
 
 WP P.9b STATUS: DONE | head d235863 | both release blockers fixed as patches 62/63, the archive skip-before-build and the shadowing-install guard fixed in tests, flake named pre-existing | report docs/rework/reports/WP-P.9.md#p9b
+
+---
+
+# P.9c — fix round 2 (review `P.9-final-review.md`, verdict FIX FIRST)
+
+Branch `wp/P.9-release-hygiene` from `ed583fe`. Commits this round:
+`2f87b4b` (flake count), `33810b6` (import-guard docstring), `03dff30`
+(patches 62 and 63 re-cut).
+
+## 1. Blocker — publishing no longer depends only on a hand-copied graph
+
+`release.yaml` (patch 63, re-cut) gains a `ci` job that calls
+`./.github/workflows/ci.yaml`; `ci.yaml` (patch 62, re-cut) gains
+`on: workflow_call` beside its existing triggers, so pushes, pull requests,
+manual runs and the weekly schedule start CI exactly as before. The graph
+read back from the patched YAML in `/tmp/p9c-final` (clone of the committed
+re-cuts, full chain applied):
+
+```
+ci      needs=none        permissions={'contents': 'read'}  uses=./.github/workflows/ci.yaml
+build   needs=ci          permissions=inherit (workflow: contents read)
+publish needs=[ci, build] permissions={'contents': 'read', 'id-token': 'write'}
+```
+
+`publish` therefore waits for every CI job on the exact commit it publishes,
+including the extracted-sdist job — the called workflow's result is a single
+`needs` dependency, and any red job in it holds `publish`. Permissions of a
+called workflow are capped by the calling job's grant (GitHub Actions
+`jobs.<job_id>.permissions`): the `ci` job grants `contents: read`, which is
+exactly what `ci.yaml` declares and all of its jobs need, and CI reads no
+secrets, so the call passes none. Under `workflow_call` the `test` matrix
+(`github.event_name`/`github.ref_type` expression) yields the full tag-push
+matrix (3.13 + 3.14, Ubuntu + macOS); the os comment now says so.
+
+**`quality` disposition: deleted.** The brief keeps it unless fully redundant;
+it is. Its pytest, coverage gate and provenance gate on the 3.13 floor are a
+strict subset of CI's `test` and `provenance` jobs, which now run for the same
+commit and hold `publish` anyway (CI's matrix adds 3.14 and macOS that
+`quality` never ran); the job's own comment cited the R.4 plan to "make
+ci.yaml reusable and delete this duplication", which is what this is. Keeping
+it would also *break* the run: artefacts of a called workflow's jobs live in
+the calling run, and `quality` and CI's provenance job both upload an artefact
+named `provenance-reports`; upload-artifact fails on the second upload of a
+name. Its only distinct property, full-commit-SHA action pins, is moot once
+the release path depends on CI's ref-pinned jobs either way; the remaining
+release jobs keep their SHA pins.
+
+## 2. Major — publish checkout now has its contents grant
+
+`publish.permissions` is now `contents: read` **and** `id-token: write`
+(visible in the graph above): a job-level `permissions` map replaces the
+workflow-level one, so the workflow's `contents: read` was absent inside the
+job and patch 63's `actions/checkout` would have had no repository-read token
+on a private repository.
+
+## 3. Minor — patch 62 ends on unchanged context
+
+The sdist job moved above the `build` job it extends; its hunk ends on
+`build`'s unchanged comment line (`# Publishing is a separate, …`). Verified
+programmatically: all five hunks of 62+63 end on a non-blank line starting
+with a space (context). `ci.yaml` has no `needs`, so file order stays
+cosmetic.
+
+## 4. Nits
+
+* §4 flake history: `6/10` → `4/10` failures at `f4d4d56` (6 passes; 8/10 at
+  base unchanged) — `2f87b4b`.
+* `test_importing_the_fake_client_registers_no_pytest_plugin` docstring now
+  describes what it asserts (importing the kit pulls in no pytest module) and
+  the consumer opt-in (§7.1 `pytest_plugins` line; no `pytest11` entry point
+  any more) — `33810b6`. Non-vacuity: the test's assertions are unchanged; it
+  still fails if the kit imports pytest (the pre-L-M19 tree fails it).
+
+## 5. Proposed patches: committed copies, hashes, apply order
+
+No patch 64 was needed: the whole `release.yaml` change sits in 63. Re-cut
+files (superseding `b856b08a…` and `41e48144…` of §6); 57/58/59/60/61 are
+byte-identical to §6 (hashes re-measured here and unchanged):
+
+| # | file | sha256 |
+|---|---|---|
+| 57 | `57-p9-pytest11-entry-point.patch` | `2327087179e17ac23e67d60c5229549793a364fe659d80a59715dd9bb6701b3f` |
+| 58 | `58-p9-metadata.patch` | `7a2b05c60a47fe7aed7998fad1f196da0cf8c709204f1ffdba4d8ebf3b469e3f` |
+| 59 | `59-p9-version-0.2.0.patch` | `503fb1cd79fe858c713e8421577336f125345306a53509ee0a9f1f8323fb6262` |
+| 60 | `60-p9-changelog-0.2.0.patch` | `336c555597a44ee59ca488e23a0d20b1b9d52020afd484614ff884d3a32513d6` |
+| 61 | `61-p9-sdist-test-inputs.patch` | `9ef56ce0b0387271e9e1c1134d102b264462f3bd8dfd70ca798b85caab5155c1` |
+| 62 | `62-p9-ci-sdist-job.patch` (re-cut, P.9c) | `9688709432c8930c360cd639828e9f514a41bbd19ad82199471afed59bc64338` |
+| 63 | `63-p9-publish-checkout.patch` (re-cut, P.9c) | `32e2c7c2b79068647da6238b270190da7bb54e87f03cdb9f0f3f7cb4dafc9126` |
+
+Apply order unchanged: **57 → 59 → 58 → 61 → 62 → 63 → 60**. Proven in
+`/tmp/p9c-verify`, `/tmp/p9c-hooktest` and `/tmp/p9c-final` (clones of this
+branch): all seven apply alone on the branch tip, and the chain applies in
+order with `git apply --check` before each `git apply`. Note for the owner:
+62 and 63 ship as a pair — a release commit whose `ci.yaml` lacks
+`workflow_call` cannot run the new graph at all.
+
+**Hook interaction, proven after the fact:** the `trailing-whitespace` commit
+hook strips the single leading space of the blank *context* lines inside the
+patch bodies (4 lines across the two files); the committed copies are the
+trimmed ones. In `/tmp/p9c-hooktest` the trimmed committed files still pass
+the whole solo-plus-chain proof above and both patched workflows parse — `git
+apply` accepts an empty line as blank context.
+
+## 6. Validation of the patched workflows (offline)
+
+`python -c "import yaml; yaml.safe_load(...)"` passes for both patched files
+in every scratch clone (job lists, triggers and the graph block in §1 are
+that parse's output). `actionlint` is **not installed offline** here, so the
+linter was not run; the checks are the YAML parse, the graph/permissions
+readback and the documented permissions-capping rule. No network, no real
+Miniserver, no push, no tag.
+
+## 7. Gates in the worktree at `03dff30`, each `uv run --frozen`
+
+```
+$ pytest -q tests/test_package.py tests/testing -p no:cacheprovider
+361 passed, 2 skipped in 20.31s
+$ pytest -q -p no:cacheprovider                     # run to make the coverage gate meaningful
+4785 passed, 2 skipped in 378.05s (0:06:18)
+$ python scripts/check_coverage.py
+check_coverage: OK - all 67 modules are above 95.00 %
+$ mypy
+Success: no issues found in 202 source files
+$ ruff check
+All checks passed!
+$ ruff format --check
+203 files already formatted
+```
+
+`src/` is unchanged, so the full run was not required by the brief; it was run
+because `check_coverage.py` on the targeted run's partial `coverage.json`
+fails by construction (measured: exit 1, 122 modules below gate). The two
+skips are the same pending-owner-patch skips as §8 of P.9b. Not run this
+round: `prek run --all-files` as a batch (every commit ran the full hook
+suite green, gitleaks, protected-files and provenance included) and the
+provenance gate target run (nothing under `src/` or `tests/` protocol code
+changed; the hook already ran the report-only gate on every commit).
+
+WP P.9c STATUS: DONE | head 03dff30 | release now calls the whole CI workflow on the release commit and publish needs it (quality deleted as a strict, artefact-colliding subset), publish checkout granted contents: read, patch 62 ends on context, both nits fixed | report docs/rework/reports/WP-P.9.md#p9c
