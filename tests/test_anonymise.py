@@ -1674,3 +1674,30 @@ def test_l5n2_scrubbing_a_long_token_like_run_stays_linear(text: str) -> None:
 
     assert out == text  # a run without "://" holds no URL: nothing is scrubbed
     assert elapsed < 1.0, f"scrubbing {len(text)} characters took {elapsed:.2f} s"
+
+
+#: The two percent-encoded shapes of review L.5n N1, about 400 kB each: the
+#: first is a written ``%3A%2F%2F`` followed by a token-like run that holds no
+#: ``%40``, the second an encoded authority whose tail is one long run of
+#: ``%3A`` port characters. An unanchored ``.*%40`` retries from every position
+#: of such a run: on the reviewed head the first shape took about 65 s and the
+#: second about 207 s, where main (before the encoded forms existed) needed
+#: about 0.11 s and 0.18 s.
+LONG_ENCODED_RUNS = [
+    "http%3A%2F%2F" + "A" * 400_000,
+    "%3a%2f%2fa" + "%3a" * 133_331,
+]
+
+
+@pytest.mark.parametrize("text", LONG_ENCODED_RUNS)
+def test_l5n3_scrubbing_a_long_encoded_url_run_stays_linear(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    started = time.perf_counter()
+    out = anonymiser.scrub_text(text)
+    elapsed = time.perf_counter() - started
+
+    # The run is an encoded authority and its host is rewritten: the timing is
+    # measured over the scrubbing path, not over a text nothing matches.
+    assert ".example.invalid" in out
+    assert elapsed < 1.0, f"scrubbing {len(text)} characters took {elapsed:.2f} s"

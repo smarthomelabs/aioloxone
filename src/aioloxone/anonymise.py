@@ -247,8 +247,13 @@ _PERCENT_URL: Final = re.compile(
     re.IGNORECASE,
 )
 #: The user part of a percent-encoded authority (everything through the last
-#: ``%40``) and its port (from the first ``%3A`` on).
-_PCT_USERINFO: Final = re.compile(r"(?i:.*%40)")
+#: ``%40``) and its port (from the first ``%3A`` on). The user pattern is
+#: anchored at the start of the authority: the greedy ``.*`` there already
+#: matches from position zero to the last ``%40``, so anchoring changes no
+#: output — it stops ``re.sub`` from retrying ``.*`` from every position of a
+#: long run that holds no ``%40``, which was quadratic (review L.5n N1). The
+#: port pattern needs no anchor: its first match consumes the rest.
+_PCT_USERINFO: Final = re.compile(r"(?i:\A.*%40)")
 _PCT_PORT: Final = re.compile(r"(?i:%3a.*)")
 #: E-mail addresses, Unicode-aware (``jörg@müller.de``): ``\w`` is Unicode on ``str``.
 _EMAIL: Final = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+(?![\w-])")
