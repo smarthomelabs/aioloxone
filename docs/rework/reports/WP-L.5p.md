@@ -117,3 +117,67 @@ gate and the fast pytest subset — all passed).
 - The four sites L.5o listed as already fixed on main (mood id, EFM view, audio command,
   learn mood **id**) were left untouched; no CHANGELOG claim covers them.
 - No protected paths touched; no owner patch needed. No attribution trailers; nothing pushed.
+
+## L.5p2 — provenance allow-list patch for the L.5p import header
+
+Owner patch only; **no code changed** (head stays `48fd813`). The owner ruled
+(2026-12-09): allow-list the import header of `src/aioloxone/controls/security.py`
+like patches 55/56, do not reshape.
+
+Reproduced on a `/tmp` clone merged onto main (fast-forward: main `cb1fc4a` is an
+ancestor of `48fd813`, merged head `48fd813`), scanning `src tests` with the
+owner's consolidated allow-list (`/tmp/l5k2-allowlist/allowlist-final.toml`,
+blob `ccfdde4`, 370 lines = 55+56+58 applied):
+
+```
+FLAG src/aioloxone/controls/security.py
+      exact   0.00 % (0/560) lines -
+      shape   1.17 % (6/514) lines 24-33, 135-155
+      reference: reference-current:custom_components/loxone/media_player.py, reference:custom_components/loxone/light.py
+195 file(s) scanned, 1 over threshold (exact > 0.00 %, shape > 1.00 %).
+  scan similarity: ran, flagged 1
+```
+
+`hit_shapes` (the repo's own reviewer tool, offline over the cached corpus) splits
+the six: **four grams are the import header** (24-32/24-32/26-33/27-33, all against
+`reference-current:.../media_player.py` — the new parenthesised
+`from aioloxone.controls._shared import ( ... )` list plus the following import
+lines) and **two grams are the `SmokeCause`/`NfcHistoryType` enum bodies**
+(135-154/135-155, against `reference:.../light.py`).
+
+Proposed patch `docs/provenance/proposed-patches/59-l5p-allowlist-security-import-header.patch`
+(sha256 `1b9f4fecc08de066d4a99955c21101413725257b23120dd292507a5392029aa4`, base
+commit `48fd813`): one `[[allow]]` entry, `id = "import-header-src-aioloxone-controls-security"`,
+`pass = "shape"`, the 97-token sequence dumped from **this repository's own masked
+token stream** (`tokenise(source, "shape")` over `security.py` lines 15-38 — the
+contiguous import header through the `if TYPE_CHECKING` import; mask occurs once,
+at tokens 0-96), never from a reference file; reason names it the import/re-export
+header idiom. Format and header comment follow patches 56 and 58; base is the
+post-58 file (blob `ccfdde4`, sha256 `672d7d272e8d15778c2c88123487f18f4dbafcf601ac0674dc84f0012322dfee`),
+apply order 55 → 56 → 58 → 59, appended at the same end-of-file anchor.
+
+Proved in this session (both on fresh scratch copies; the owner's file at
+`/tmp/l5k2-allowlist` was only read, never edited):
+
+```
+$ git apply --check 59-l5p-allowlist-security-import-header.patch   # scratch copy of ccfdde4
+(exit 0; applying yields blob df1e1f1, 377 lines, last line non-blank)
+
+$ PROVENANCE_ALLOWLIST=<scratch copy with the patch> PROVENANCE_TARGETS="src tests" \
+    uv run --frozen --no-sync scripts/provenance/run_gate.sh        # in the /tmp merge
+ok   src/aioloxone/controls/security.py
+      shape   0.41 % (2/488) lines 135-155
+195 file(s) scanned, 0 over threshold (exact > 0.00 %, shape > 1.00 %).
+  scan similarity: ran, flagged 0
+```
+
+Residue, stated exactly as measured: the header entry does **not** mask the
+135-155 window — those two `class N ( N ) : N = S ...` enum-body grams stay as
+hits at 0.41 % (2 of 488), below the 1 % threshold, so the file passes and the
+gate reports `flagged 0`. No second entry was added; the ruling covered the
+import header only, and the enum bodies are ordinary code the 55/56-style header
+entry cannot excuse.
+
+Gates: the provenance gate ran in full, twice (baseline and proof, above). Not
+run: pytest/mypy/ruff/coverage/prek — this package changes no code and no test;
+its only artifacts are the patch file and this report section.

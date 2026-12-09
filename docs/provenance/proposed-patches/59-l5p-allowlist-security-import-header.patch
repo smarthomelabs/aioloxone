@@ -1,0 +1,15 @@
+diff --git a/allowlist-final.toml b/allowlist-final.toml
+index ccfdde4..df1e1f1 100644
+--- a/allowlist-final.toml
++++ b/allowlist-final.toml
+@@ -368,3 +368,10 @@ pass = "exact"
+ tokens = "try : integral = float ( value ) . is_integer ( ) except OverflowError :"
+ shape = "try : integral = float ( value ) . is_integer ( ) except OverflowError :"
+ reason = "language idiom: `try: integral = float(value).is_integer()` closed by `except OverflowError:`, fifteen tokens that ask 'is this number whole, and one the interpreter can spell as a float at all' — `float()` refuses an integer past the float range where `is_integer` cannot, so the guard has to catch it. It fires in the `temperature_id_at` guard of src/aioloxone/controls/daytimer.py (WP L.5k, this branch) and in the `cycle_id` guard of src/aioloxone/controls/daytimer.py on wp/L.5i-decode-errors (WP L.5i), the same idiom with the same variable name in both; the exact pass flags each block once (1 of 390 grams here) and the shape pass finds nothing. Owner ruling 2026-12-09: allow-list the idiom, do not reshape either block. Dumped from this repository's own token stream (tokenise(source, exact) over daytimer.py lines 485-487), never from a reference file."
++
++[[allow]]
++id = "import-header-src-aioloxone-controls-security"
++pass = "shape"
++tokens = "from N import N import N as N import N from N import N from N import N from N import N , N , N from N . N import N , N , N from N . N . N import ( N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N . N . N import N from . N import N , N if N : from N . N import N"
++shape = "from N import N import N as N import N from N import N from N import N from N import N , N , N from N . N import N , N , N from N . N . N import ( N , N , N , N , ) from N . N import N from N . N import N from N . N . N import N from N . N . N import N from . N import N , N if N : from N . N import N"
++reason = "language idiom: import/re-export header. Pure import statements and one `if TYPE_CHECKING` import in src/aioloxone/controls/security.py (lines 15-38): `__future__`, the stdlib imports, the six-name parenthesised `from aioloxone.controls._shared import ( ... )` list WP L.5p wrote in place of the one-line import, the first-party imports and the `.shading` import. An import list states which public names a module uses; it carries no logic. Owner ruling 2026-12-09: allow-list the import header, do not reshape it (the import-header idiom, like the entries of patches 55 and 56). Dumped from this repository's own masked token stream (tokenise(source, shape) over lines 15-38), never from a reference file."
