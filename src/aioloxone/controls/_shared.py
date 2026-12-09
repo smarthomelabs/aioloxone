@@ -192,7 +192,7 @@ def _command_number(value: object) -> float:
     _refuse_unspellable_integer(value)
     number = as_number(value)
     if number is None:
-        msg = f"{value!r} is not a finite number"
+        msg = f"{_spellable(value)} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return number
 
@@ -322,7 +322,7 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
     _refuse_boolean(value)
     number = instant_number(value)
     if number is None or (isinstance(number, float) and not number.is_integer()):
-        msg = f"{value!r} is not a whole number"
+        msg = f"{_spellable(value)} is not a whole number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     whole = int(number)
     if clamp and minimum is not None:

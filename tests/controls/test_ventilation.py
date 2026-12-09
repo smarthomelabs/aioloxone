@@ -38,6 +38,7 @@ from aioloxone.controls.climate import (
     ventilation_speed,
     ventilation_timer_command,
 )
+from aioloxone.controls.media import volume_command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.parse import parse_structure
 from fixtures import (
@@ -452,10 +453,20 @@ def test_timer_command_clamps_the_scales_and_keeps_the_ids() -> None:
     _refusal(lambda: ventilation_timer_command(300, 50, 2, _wrong(None)))
 
 
-def test_timer_command_refuses_a_speed_whose_repr_raises() -> None:
-    """A speed value whose ``repr`` raises refuses with the typed word, not a leak (backlog L.5m item 1)."""
-    error = _refusal(lambda: ventilation_timer_command(300, _wrong(_Unprintable()), 2, -1))
-    assert "speed_percent" in str(error)
+def test_commands_refuse_a_value_whose_repr_raises() -> None:
+    """Every number gate names a refused value whose ``repr`` raises by its type (backlog L.5m item 1).
+
+    The speed slot spells the value through ``_spellable``; the interval slot
+    reaches the whole-number gate and ``volume_command`` the finite-number
+    gate, which spelled the refused value with ``repr`` directly.
+    """
+    speed = _refusal(lambda: ventilation_timer_command(300, _wrong(_Unprintable()), 2, -1))
+    assert "speed_percent" in str(speed)
+    assert "<unprintable _Unprintable>" in str(speed)
+    interval = _refusal(lambda: ventilation_timer_command(_wrong(_Unprintable()), 50, 2, -1))
+    assert "<unprintable _Unprintable>" in str(interval)
+    volume = _refusal(lambda: volume_command(_wrong(_Unprintable())))
+    assert "<unprintable _Unprintable>" in str(volume)
 
 
 @pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])
