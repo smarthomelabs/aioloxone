@@ -122,15 +122,18 @@ def test_importing_the_fake_adds_nothing_to_the_kit_import() -> None:
 
     The child reaches ``aioloxone`` through this checkout's editable install, so
     the run also asserts *which* tree it measured: without that, the copy test
-    below could pass while this one measured another checkout. A packager who
-    runs this suite from an extracted sdist may have another ``aioloxone``
-    installed (finding L-M9), and there the question has no answer to give — the
+    below could pass while this one measured another checkout. The assertion is
+    waived only where the question has no answer to give — in an extracted
+    sdist, where a packager may have another ``aioloxone`` installed and this
+    tree is not a checkout to measure against (finding L-M9). In a checkout a
+    shadowing install fails here instead of skipping (P.9b review, item 5). The
     paths are compared resolved, because this tree is often reached through one.
     """
     report = _child(_PROGRAM_KIT, root=REPO_ROOT)
     origin = Path(str(report["origin"])).resolve()
-    if not origin.is_relative_to((REPO_ROOT / "src").resolve()):
-        pytest.skip(f"the installed aioloxone is {origin}, not this tree: nothing to measure here")
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip(f"this is an extracted sdist, not a checkout: installed aioloxone is {origin}")
+    assert origin.is_relative_to((REPO_ROOT / "src").resolve()), f"the child measured {origin}, not this tree"
     assert report["added"] == [], f"importing the fake client added {report['added']}"
     assert report["members"] == ["connect", "structure", "command", "push", "close"]
 
