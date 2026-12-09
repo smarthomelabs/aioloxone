@@ -736,3 +736,83 @@ provenance gate target run (nothing under `src/` or `tests/` protocol code
 changed; the hook already ran the report-only gate on every commit).
 
 WP P.9c STATUS: DONE | head 03dff30 | release now calls the whole CI workflow on the release commit and publish needs it (quality deleted as a strict, artefact-colliding subset), publish checkout granted contents: read, patch 62 ends on context, both nits fixed | report docs/rework/reports/WP-P.9.md#p9c
+
+---
+
+# P.9d — fix round 3 (recheck `P.9c-recheck.md`)
+
+Run by the `lib-builder` on `wp/P.9-release-hygiene`, starting at `a066b04`.
+Recheck major 1 and minor 2 are fixed; minor 3 (the called run's concurrency
+group) is, by the recheck's own analysis, a fail-closed watch item for the
+first release run, so nothing changes for it.
+
+## 0. Commits
+
+| commit | what |
+|---|---|
+| `4c15f46` | `provenance: re-cut patch 62 for the full-history test cell` (major 1, minor 2; the P.9c "strict subset" sentence correction rides along) |
+| (this commit) | this report |
+
+## 1. Major 1 — the full-history tests now run on one `test` cell
+
+The recheck measured that CI's shallow `test` checkout skips 29
+history-dependent tests (`tests/provenance` pin checks,
+`tests/meta/test_guard_budget.py`, `tests/r3/test_guard_patch17.py`,
+`tests/r3/test_guard_patch21_false_positives.py`), so deleting `quality`
+left them running nowhere. Patch 62's second hunk now gives the `test` job's
+checkout `with: fetch-depth: ${{ fromJSON(matrix.os == 'ubuntu-latest' &&
+matrix.python == '3.13' && '0' || '1') }}`: full history on exactly the
+`ubuntu-latest` + `3.13` cell, depth 1 everywhere else. The matrix keys are
+`matrix.python` and `matrix.os`, as `ci.yaml` declares them. One deliberate
+deviation from the recheck's literal sketch: GitHub expressions treat the
+number `0` as falsy, so `&& 0 || 1` would resolve to `1` on every cell; the
+string-plus-`fromJSON` form is the idiom the same file's `os` expression
+already uses, and the brief allowed "or equivalent".
+
+The P.9c report's "strict subset" sentence (§1, line 632 at `a066b04`) is
+corrected in `4c15f46`: the subset claim now says the history-dependent
+tests run on that one cell.
+
+## 2. Minor 2 — the matrix comment names the caller's event
+
+The `os` matrix comment no longer claims `workflow_call` is neither push nor
+pull_request; it now reads that a call from `release.yaml` carries the
+caller's `release` event. The patch's prose header carries the same
+correction.
+
+## 3. Patch 62 re-cut: digest, chain, validation
+
+Re-cut in a `/tmp` copy of the worktree (`cp -R`, fresh `git init`): applied
+57 -> 59 -> 58 -> 61, applied the P.9c patch 62 on top, made the two
+`ci.yaml` edits there, and regenerated the diff with `git diff` against the
+post-61 tree. The patch ends on an unchanged non-blank context line (the
+`build` job's comment). The commit hooks trimmed one blank diff-context
+line, so the digest below is of the committed bytes.
+
+* new sha256 (committed, post-hooks):
+  `a60cc60d15064578a44aef639c191491704fdc7f608b23c3fa375e31b52dd0e1`,
+  superseding the P.9c re-cut
+  `9688709432c8930c360cd639828e9f514a41bbd19ad82199471afed59bc64338`
+* chain 57 -> 59 -> 58 -> 61 -> 62 -> 63 -> 60: `git apply --check` plus
+  `git apply` OK for all seven, twice — once from working-tree copies and
+  once from the committed copies extracted with `git show` after the hooks
+  ran (`OK 57-p9-pytest11-entry-point` through `OK 60-p9-changelog-0.2.0`).
+* PyYAML parses both chained workflows: `ci.yaml` jobs
+  `[agent-files, build, lint, provenance, sdist, secrets, test, typing]`,
+  `release.yaml` jobs `[build, ci, publish]`.
+
+## 4. Gates (`uv run --frozen`, in the worktree at `4c15f46`)
+
+```
+$ uv run --frozen ruff check
+All checks passed!
+$ uv run --frozen ruff format --check
+203 files already formatted
+```
+
+`src/` and `tests/` are untouched (one patch file and the report), so
+pytest, the coverage gate and mypy were not run this round; every commit ran
+the full pre-commit hook suite (gitleaks, protected-files and the provenance
+gate included).
+
+WP P.9d STATUS: DONE | head 4c15f46 | patch 62 re-cut gives the ubuntu-latest + 3.13 test cell full history, the matrix comment names the caller's release event, and the 57-to-60 chain applies on the committed bytes | report docs/rework/reports/WP-P.9.md#p9d
