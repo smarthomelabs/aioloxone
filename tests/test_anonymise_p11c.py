@@ -576,7 +576,7 @@ def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
 
 #: Every ``scheme://host`` form of the pinned example and its neighbours, with the host
 #: each one must keep as an original: the whole URL leaves the output, and the host alone
-#: is never a needle that reads unrelated digits.
+#: is a needle that reads its own name — never a year, and never hidden by a root dot.
 URL_FORMS = [
     ("zqx://0", "0"),
     ("zqx://a", "a"),
@@ -586,17 +586,27 @@ URL_FORMS = [
     ("zqx://nas.synthetica.lan:8080/x", "nas.synthetica.lan"),
     ("zqx://user@nas.synthetica.lan:8080/x?q=1", "nas.synthetica.lan"),
     ("zqx://nas.synthetica.lan#frag", "nas.synthetica.lan"),
+    ("zqx://nas.synthetica.lan./x", "nas.synthetica.lan"),
     ("zqx://[2001:db8::1]:80/x", "2001:db8::1"),
+    ("zqx://2001:db8::1/x", "2001:db8::1"),
 ]
 
 
 @pytest.mark.parametrize(("value", "host"), URL_FORMS)
 def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(value: str, host: str) -> None:
+    # ``msInfo.localUrl`` is a documented address field (SR-7.5) and the one place the
+    # rewritten structure keeps a scrubbed URL, so the replacement itself is what is
+    # asserted here: an undocumented key would drop the value without scrubbing it.
     anonymiser = Anonymiser(1)
     document = house()
-    document["zqxK0"] = value
+    document["msInfo"]["localUrl"] = value
     out = anonymiser.structure(document)
+    written = out["msInfo"]["localUrl"]
+    scheme = value.split("://", 1)[0].lower()
 
+    assert isinstance(written, str)
+    assert written.startswith(f"{scheme}://host-")
+    assert written.endswith(".example.invalid")
     assert value not in json.dumps(out, ensure_ascii=False)
     anonymiser.self_check(out)
     with pytest.raises(AnonymiserLeakError) as caught:
@@ -606,3 +616,17 @@ def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(value: st
         with pytest.raises(AnonymiserLeakError) as caught:
             anonymiser.self_check({"note": f"kept {host}"})
         assert "host" in caught.value.hits
+
+
+def test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet() -> None:
+    """``zqx://2001:db8::1/x`` names one host; the ``2001`` before its first colon names nobody."""
+    anonymiser = Anonymiser(1)
+    document = house()
+    document["msInfo"]["localUrl"] = "zqx://2001:db8::1/x"
+    out = anonymiser.structure(document)
+
+    anonymiser.self_check(out)
+    anonymiser.self_check({"note": "a copyright from 2001"})  # a hextet is not a host
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": "the host 2001:db8::1 again"})
+    assert caught.value.hits == {"host": 1}

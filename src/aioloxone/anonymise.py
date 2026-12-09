@@ -645,13 +645,20 @@ def _url_host(url: str) -> str:
 
     Only this part of the URL is a name that can appear elsewhere, so only this
     part becomes an original to hunt for (WP-L.5l). A bracketed IPv6 literal is
-    returned without its brackets, and its port is not read as one.
+    returned without its brackets, and its port is not read as one. An
+    authority with more than one colon and no brackets is an IPv6 literal
+    written without them (not a legal RFC 3986 authority): the digits before
+    its first colon are a hextet, not a host, so the literal is returned whole.
+    A trailing root dot is not part of the name either: ``nas.example.lan.``
+    and ``nas.example.lan`` are one host, so the dot must not defeat the needle.
     """
     authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
     host = authority.rsplit("@", 1)[-1]
     if host.startswith("["):
         return host[1:].split("]", 1)[0]
-    return host.split(":", 1)[0]
+    if host.count(":") > 1:
+        return host
+    return host.split(":", 1)[0].rstrip(".")
 
 
 def _is_format(text: str) -> bool:
