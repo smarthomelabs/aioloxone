@@ -14,18 +14,26 @@
 
 ## 1. What the falsifier does (measured, not assumed)
 
-Reproduced first, source untouched, on `6e59504`:
+Reproduced with `6e59504`'s `anonymise.py` and this branch's test file — the file that carries
+the four `@example` pins — against a fresh database and seed 1:
 
 ```
-$ uv run --frozen pytest tests/test_anonymise_p11c.py -q -p no:cacheprovider \
-    -k random_unknown --hypothesis-seed=1 --no-cov
+$ git show 6e59504:src/aioloxone/anonymise.py > src/aioloxone/anonymise.py   # restored after
+$ HYPOTHESIS_STORAGE_DIRECTORY=<empty dir> uv run --frozen pytest tests/test_anonymise_p11c.py \
+    -q -p no:cacheprovider --no-cov -k random_unknown --hypothesis-seed=1
 FAILED tests/test_anonymise_p11c.py::test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk
   - aioloxone.anonymise.AnonymiserLeakError: anonymiser self-check failed: original values survived (9 host)
-Failing explicit example: (path=[], key='zqxK0', value='zqx://0',)
+Failing explicit example: test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
+    path=[],
+    key='zqxK0',
+    value='zqx://0',
+)
+1 failed, 158 deselected in 1.03s
 ```
 
-The same test **passes** on `6e59504` when the Hypothesis database holds no example, which is
-why the brief asked for the pin and why an empty database is used in §5.
+What fails there is the `@example` pin, not the random search: `6e59504` with **its own** test
+file (no pins), an empty database and seed 1 passes — the random part alone does not build this
+input. That is why the brief asked for the pin, and why §5 gives every run an empty database.
 
 Then traced, same input:
 
@@ -91,22 +99,36 @@ original is registered, never what a URL becomes (still `scheme://host-<hash>.ex
   `(path=[], key="zqxK0", value="zqx://0")` — the reported falsifier — plus `zqx://a`
   (one-letter host), `qqq://7:8080/api` (another scheme, port, path) and `z://0` (one-letter
   scheme);
-* `test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm`, 9 parameters: the value
-  leaves the output, `self_check` accepts the output, the URL original is still hunted, and a
-  host of three characters or more is still a needle. Four parameters pin the extraction
-  (`.../x?q=1`, `#frag`, `user@host:8080`, `[2001:db8::1]:80`).
+* `test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm`, 11 parameters (9 at
+  L.5l, two added by L.5l2): the value is planted in the documented address field
+  `msInfo.localUrl`, the rewritten value is asserted to be `scheme://host-<hash>.example.invalid`,
+  the original leaves the output, `self_check` accepts the output, the URL original is still
+  hunted, and a host of three characters or more is still a needle. Five parameters pin the
+  extraction (`.../x?q=1`, `#frag`, `user@host:8080`, `[2001:db8::1]:80`, `2001:db8::1`), one
+  the trailing root dot;
+* `test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet` (L.5l2): a
+  `zqx://2001:db8::1/x` value keeps `2001:db8::1` as its needle, and a note that says
+  "a copyright from 2001" is clean.
 
-Red before the fix (pins in, source untouched) — `5 failed, 1 passed, 146 deselected`:
+Red with `6e59504`'s `anonymise.py` in place and this branch's committed test file
+(`git show 6e59504:src/aioloxone/anonymise.py > src/aioloxone/anonymise.py`, restored
+afterwards) — `9 failed, 150 passed` for the whole file, `9 failed, 4 passed, 146 deselected`
+for `-k "random_unknown or url_of_any_scheme or first_hextet"`:
 
 ```
-FAILED ...never_reach_disk                          original values survived (9 host)
-FAILED ...loses_its_host[zqx://0]                    original values survived (9 host)
-FAILED ...loses_its_host[zqx://a]                    original values survived (271 host)
-FAILED ...loses_its_host[qqq://7:8080/api]           original values survived (1 host)
-FAILED ...loses_its_host[z://0]                      Failed: DID NOT RAISE AnonymiserLeakError
+FAILED ...never_reach_disk                                   original values survived (9 host)
+FAILED ...loses_its_host[zqx://0-0]                          original values survived (9 host)
+FAILED ...loses_its_host[zqx://a-a]                          original values survived (271 host)
+FAILED ...loses_its_host[qqq://7:8080/api-7]                 original values survived (1 host)
+FAILED ...loses_its_host[z://0-0]                            'host-069689.example.invalid'.startswith('z://host-') is False
+FAILED ...loses_its_host[zqx://nas.synthetica.lan#frag-...]     Failed: DID NOT RAISE AnonymiserLeakError
+FAILED ...loses_its_host[zqx://nas.synthetica.lan./x-...]       Failed: DID NOT RAISE AnonymiserLeakError
+FAILED ...loses_its_host[zqx://[2001:db8::1]:80/x-...]          Failed: DID NOT RAISE AnonymiserLeakError
+FAILED ...first_hextet                                       original values survived (1 host)
 ```
 
-Non-vacuity, measured in this session:
+Non-vacuity, measured in this session (both lines at the L.5l state of the test file, 156
+collected; the fix round re-measured them on the committed file, see its own section):
 
 `Non-vacuous: reverting src/aioloxone/anonymise.py to 6e59504 (pins kept) fails test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk on the zqx://0 example, 9 host, and 4 of the 9 test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm parameters (5 failed, 1 passed)`
 
@@ -115,19 +137,21 @@ Non-vacuity, measured in this session:
 ## 5. Fresh database, five seeds
 
 Each run used its own empty storage directory (`HYPOTHESIS_STORAGE_DIRECTORY`), so nothing was
-replayed from a database, and every run also executed the four `@example` pins:
+replayed from a database, and every run also executed the four `@example` pins. Measured in the
+L.5l2 fix round, against the committed test file (159 collected, so `-k random_unknown`
+deselects 158):
 
 ```
-=== seed 1  fresh db=/private/tmp/hypdb-l5l-seed1 ===
-1 passed, 151 deselected in 32.72s
-=== seed 2  fresh db=/private/tmp/hypdb-l5l-seed2 ===
-1 passed, 151 deselected in 20.55s
-=== seed 3  fresh db=/private/tmp/hypdb-l5l-seed3 ===
-1 passed, 151 deselected in 15.71s
-=== seed 4  fresh db=/private/tmp/hypdb-l5l-seed4 ===
-1 passed, 151 deselected in 15.49s
-=== seed 5  fresh db=/private/tmp/hypdb-l5l-seed5 ===
-1 passed, 151 deselected in 15.61s
+=== seed 1  fresh db=/private/tmp/hypdb-l5l2-seed1 ===
+1 passed, 158 deselected in 24.08s
+=== seed 2  fresh db=/private/tmp/hypdb-l5l2-seed2 ===
+1 passed, 158 deselected in 22.64s
+=== seed 3  fresh db=/private/tmp/hypdb-l5l2-seed3 ===
+1 passed, 158 deselected in 18.99s
+=== seed 4  fresh db=/private/tmp/hypdb-l5l2-seed4 ===
+1 passed, 158 deselected in 27.43s
+=== seed 5  fresh db=/private/tmp/hypdb-l5l2-seed5 ===
+1 passed, 158 deselected in 25.12s
 ```
 
 Command per seed: `HYPOTHESIS_STORAGE_DIRECTORY=<fresh dir> uv run --frozen pytest
@@ -172,7 +196,7 @@ PREK_EXIT=0
 ```
 
 Note on the commit itself: `git commit` first failed with
-`/Users/alexandergeeraerts/github/aioloxone/.git/hooks/pre-commit: line 13: exec: prek: not found`
+`.git/hooks/pre-commit: line 13: exec: prek: not found`
 — the installed hook expects `prek` on `PATH`. The commit was rerun with `.venv/bin` on `PATH`
 so the hook ran; it passed every hook listed above. No `--no-verify`, no `SKIP=`.
 
@@ -201,3 +225,116 @@ None. The one premise of the brief that does not hold is answered by measurement
 and the end state the brief asks for is met.
 
 WP L.5l STATUS: DONE | head 30f1764 | The falsifier is pinned and green over five fresh databases; the URL scrub now covers a one-letter scheme (the one form that really kept its host) and the one-character host needle that refused valid recordings is gone.
+
+## L.5l2 - fix round 1 (review `L.5l-review-ds.md`, FIX FIRST)
+
+Read-only review of `09895a1`. No Blocker, and both Majors are about the evidence artifact, not
+about `src/` or `tests/`. Two commits on top of `09895a1`; the one code change answers Minor 2,
+the rest is the test, the CHANGELOG, two docs and this report. Every number below was measured
+in this session with `uv run --frozen`.
+
+### Blocker and Major
+
+| item | what changed |
+|---|---|
+| Blocker | none was raised, so none is argued |
+| Major 1 - three pasted blocks did not reproduce | §1, §4 and §5 re-measured against the committed test file and re-pasted: §1 now says what its block is (this branch's test file against `6e59504`'s source) and why the pin, not the random search, fails it; §4 gives `9 failed, 150 passed` for the file and the full list of the nine; §5 gives `1 passed, 158 deselected` per fresh database, the 158 being 159 collected minus the one selected |
+| Major 2 - owner-local path | the report quotes the hook error as `.git/hooks/pre-commit: line 13: exec: prek: not found`. a grep for an absolute home-directory path finds nothing in this report, in `git diff 6e59504`, or in either new commit message |
+
+### Minor and Suggestion
+
+| item | what changed | evidence |
+|---|---|---|
+| Minor 1 | `CHANGELOG.md` says "a host shorter than three characters" - the rule `_VALUE_SUBSTRING_MIN = 3` implements, and the rule the module docstring states | two-character host measured: `zqx://ab/x` gives `RAISE {'host': 4}` on `6e59504` and is clean on the branch |
+| Minor 2, needle `2001` | `_url_host` returns the whole authority when it holds more than one colon, so a bare IPv6 literal is its own needle and the digits before its first colon are not a needle at all | `test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet`, `test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm[zqx://2001:db8::1/x-2001:db8::1]` |
+| Minor 2, needle `host.` | `_url_host` strips a trailing root dot, so `nas.synthetica.lan.` registers `nas.synthetica.lan`; before, the needle could not fire and the host without its dot passed the self-check unseen | `test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm[zqx://nas.synthetica.lan./x-nas.synthetica.lan]` |
+| Minor 3 | `CHANGELOG.md` says the version is mixed into the key the pseudonyms come from, so a recording made with the previous rules and one made with these share no name and no uuid | `anonymise.py` `_seed_key` |
+| Minor 4 | `docs/rework/design/P.11c-anonymiser-schema.md` names the current `ANONYMISER_VERSION` instead of the stale `4`. Pre-existing, not introduced here; one line, so fixed rather than filed | - |
+| Suggestion 1, vacuous first assertion | the parametrised test plants the value in `msInfo.localUrl`, the documented address field of SR-7.5 and the one place the rewrite keeps a scrubbed URL, and asserts the replacement `scheme://host-<hash>.example.invalid` with its scheme kept. The old line planted under an undocumented top-level key, which the schema drops with its value: measured, `document["zqxK0"] = "12:30"` (a value `scrub_text` keeps verbatim) is also absent from the output, so the line could not fail | with `_URL` reverted to `{1,15}`, `[z://0-0]` fails on the new assertion and the old block's assertion passed with the same revert |
+
+### The one place I did not take the review's advice
+
+Minor 2 offered "treat a host that still contains `:` as no needle at all" for a bare IPv6
+authority. The trailing-dot half is applied as offered; the no-needle half is not, because the
+bracketed spelling of the same address already registers `2001:db8::1` whole and that needle
+fires (measured on `09895a1`: `self_check({"note": "kept 2001:db8::1"})` raises `{'host': 1}`).
+Registering nothing for the unbracketed spelling would let the same literal pass the self-check
+whenever a recording repeats it without its scheme, and would make the check depend on which
+spelling a document happened to use. RFC 3986 §3.2.2 defines `host = IP-literal / IPv4address /
+reg-name`, and an `IP-literal` must be bracketed - which is why that authority is not a legal
+host in the first place - so the literal is registered whole: it fires on its own name and not
+on the year `2001`, which is what the finding asks for.
+
+### Measured
+
+| probe | before (`09895a1`) | after |
+|---|---|---|
+| `_url_host("zqx://2001:db8::1/x")` | `'2001'` | `'2001:db8::1'` |
+| `_url_host("zqx://nas.synthetica.lan./x")` | `'nas.synthetica.lan.'` | `'nas.synthetica.lan'` |
+| `self_check({"note": "a copyright from 2001"})` with that URL in the document | `RAISE {'host': 1}`, a false alarm | `clean` |
+| `self_check({"note": "kept nas.synthetica.lan"})` with the root-dot URL | `clean` - the silence the finding names | `RAISE {'host': 1}` |
+| all 11 `URL_FORMS` values as `msInfo.localUrl` | - | `scheme://host-<6 hex>.example.invalid`, nothing of the value in the JSON, `self_check` accepts |
+| 26 values that are not URLs (`12:30`, `12:30:45`, `12:30 Uhr`, `a:b`, `1:2`, `C:\x`, `C:\Users\...\file.txt`, `Z:\path`, `word: colon`, `note:`, `http`, `ftp:/x`, `https:/broken`, `//host/x`, `s7 ://`, `51.05`, `rating 3 of 10`, `wert 16:9 verhaltnis`, `see https://example.invalid/x`, `mailto:user@example.invalid`, `file:///C:/x`, `°C`, `A`, `7`, `ab`, `0`) | - | `scrub_text` byte-identical and the same `self_check` verdict on both sides: the change picks which host string is registered as a needle, never what a value becomes |
+| 23 URL forms (one-letter and dotted schemes, userinfo, port, path, query, fragment, bracketed and bare IPv6, IPv4) | - | `scrub_text` byte-identical on all 23; one verdict moves, and it is the fix: `zqx://2001:db8::1/x` gave `{'host': 2, 'url': 1}` (the two overlapping needles `2001` and `2001:db8::1`) and gives `{'host': 1, 'url': 1}` (one needle for one name) |
+
+Non-vacuity, measured in this session:
+
+`Non-vacuous: reverting the two lines added to _url_host (the "more than one colon" branch and the rstrip) fails test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm[zqx://nas.synthetica.lan./x-nas.synthetica.lan] with Failed: DID NOT RAISE AnonymiserLeakError and test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet with original values survived (1 host); 2 failed, 10 passed, 147 deselected`
+
+`Non-vacuous: reverting _URL to {1,15} (the L.5l rule) fails test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm[z://0-0] on the new first assertion - 'host-069689.example.invalid'.startswith('z://host-') is False; 1 failed, 12 passed, 146 deselected`
+
+### Gates (all in this session, `uv run --frozen`)
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider
+src/aioloxone/anonymise.py               1047     31    486     33    96%
+TOTAL                                   13988     75   3656     86    99%
+4799 passed in 458.77s (0:07:38)
+exit=0
+
+$ uv run --frozen python scripts/check_coverage.py
+  98.31 %  src/aioloxone/transport/websocket.py  (statements 152, missing 3)
+check_coverage: OK - all 67 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 202 source files
+
+$ uv run --frozen ruff check
+All checks passed!
+$ uv run --frozen ruff format --check
+203 files already formatted
+
+$ bash scripts/guard/check_protected.sh                            # exit 0, no output
+$ uv run --frozen python scripts/sync-agent-files.py --check       # exit 0, no output
+```
+
+`anonymise.py` is at 96 % with none of `_url_host`'s lines in `missing_lines`, and the two new
+branches are covered by the two tests named above. The suite grows from 4796 to 4799 tests (159
+in the p11c file, up from 156).
+
+The five fresh-database runs of the property test are in §5: `1 passed, 158 deselected` each.
+
+`uv run --frozen prek run --all-files` was tried first and produced no output for 240 s; another
+checkout on this machine was running its own `prek hook-impl` at the time, so the shared hook
+cache was contended. It was stopped rather than left running. The pre-commit hook itself then
+ran the whole chain - trailing whitespace, private key, large files, ruff check, ruff format,
+gitleaks, mypy --strict, protected files, guard parity, the provenance gate and the fast pytest
+subset - on the staged tree of both commits, and both commits were created, which a failing hook
+would have prevented. The gates I ran by hand are the ones pasted above; the diff was also read
+for secret-shaped text: the hunks carry `zqx`, `synthetica` and `example.invalid` values only,
+no token, key, serial, MAC, address or owner name.
+
+### What I did not do
+
+* No behaviour changed beyond the two needle shapes and the assertion. The replacement of a URL
+  is still `scheme://host-<hash>.example.invalid`, so nothing about what a recording looks like
+  moved, and `ANONYMISER_VERSION` stays `"6"`.
+* `_url_host` still reads `host)` as the host of `(zqx://host)`: the sentence-punctuation case
+  of §8, unchanged, and still not a leak.
+* The 16-character scheme and the bare-host-in-free-text limits of §8 are unchanged.
+* No new protocol or hardware claim, so no `LC-<n>` entry is owed; the one citation added is
+  RFC 3986 §3.2.2's `host` grammar, which says what it is quoted for.
+* Nothing was pushed, tagged or merged; no reference repository, `legacy/` directory, real
+  recording or network was used.
+
+WP L.5l2 STATUS: DONE | head dbab011 (this report is the commit on top of it) | The two residual needle shapes (a bare IPv6 authority read as `2001`, a root-dot host that could not fire) are fixed and pinned, the vacuous first assertion now measures the scrub itself, and the report's evidence blocks, owner-local path and CHANGELOG wording are corrected.
