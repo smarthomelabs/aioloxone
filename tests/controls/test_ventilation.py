@@ -519,6 +519,20 @@ def test_command_preset_uses_the_profiles_own_values() -> None:
     assert zeroed.command_preset(zero, 4) == "setTimer/60/0/4/0", "an explicit 0 % is sent as 0 %"
 
 
+def test_command_preset_refusal_spells_the_argument_not_a_method() -> None:
+    """The refusal for an argument that is no profile names the argument, not `str.index` (backlog L.5j)."""
+    block = _fixture_block("A11 Ventilation")
+    # A plain string is not a profile; its `.index` attribute is the string's
+    # own method, and the old refusal spelled that method out
+    # (`<built-in method index of str object at 0x…>`) instead of the value
+    # the caller passed (review L.5h item 3).
+    error = _refusal(lambda: block.command_preset(_wrong("Eco")))
+    message = str(error)
+    assert "<bound method" not in message, "the refusal must not spell a method"
+    assert "<built-in method" not in message, "the refusal must not spell a method"
+    assert "Eco" in message, "the refusal names the value the caller passed"
+
+
 def test_intensity_and_filter_commands() -> None:
     block = _fixture_block("A11 Ventilation")
     assert block.command_absence_min(20) == "setAbsenceMin/20"

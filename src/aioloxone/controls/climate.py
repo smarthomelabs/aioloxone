@@ -2728,7 +2728,7 @@ class Ventilation(Control):
         zero-duration action, not the profile's timer (review P.11b item 3).
         """
         if preset.index not in {known.index for known in self.presets}:
-            _refuse("preset", preset.index)
+            _refuse("preset", preset)
         if mode_id is None:
             if preset.default_mode is None:
                 _refuse("mode_id", mode_id)

@@ -363,6 +363,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   and refuses with `not_an_object`. Every value that decoded before still
   decodes.
   (WP-L.5i).
+- The `Ventilation.command_preset` refusal for an argument that is not one of
+  the block's profiles names the argument: when the argument carries an
+  `.index` that is a method of its own type — a plain string, say — the
+  message used to spell that method out
+  (`<built-in method index of str object at 0x…>`) instead of the value, and
+  it now spells the value the caller passed.
+  (Backlog L.5j.)
+
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
