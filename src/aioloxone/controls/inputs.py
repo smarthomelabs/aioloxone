@@ -36,6 +36,7 @@ from aioloxone.structure.model import Control
 
 from ._shared import (
     _refuse_unspellable_integer,
+    _spellable,
     format_wire_number,
     number_argument,
     raw_bool,
@@ -432,7 +433,18 @@ _UPDOWN_WORDS: Final[Mapping[tuple[UpDownDirection, str], str]] = MappingProxyTy
 
 def _updown_word(direction: UpDownDirection, action: str) -> str:
     """Look one rocker command word up in :data:`_UPDOWN_WORDS`."""
-    return _UPDOWN_WORDS[direction, action]
+    try:
+        return _UPDOWN_WORDS[direction, action]
+    except KeyError:
+        # A miss is a typed refusal, never a bare ``KeyError``: the table key
+        # carries the caller's direction, and a ``KeyError`` built from it
+        # cannot even be spelled — ``repr()`` of an int past the
+        # interpreter's digit limit raises a bare ``ValueError``, so
+        # ``str(exc)`` itself raises (review L.5g Major 1). Spell the
+        # direction message-safe and refuse with the enumeration word, as
+        # ``Radio.command_select`` does (README §Arguments out of range).
+        msg = f"unknown rocker direction ({_spellable(direction)}) for action {action!r}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range") from None
 
 
 def updown_pulse_command(direction: UpDownDirection) -> str:

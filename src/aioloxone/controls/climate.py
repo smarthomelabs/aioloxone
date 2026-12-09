@@ -36,7 +36,14 @@ from aioloxone.redaction import hidden_repr
 from aioloxone.structure import units as structure_units
 from aioloxone.structure.model import Control
 
-from ._shared import _spellable, format_wire_number, number_argument, raw_bool, whole_number_argument
+from ._shared import (
+    _refuse_unspellable_integer,
+    _spellable,
+    format_wire_number,
+    number_argument,
+    raw_bool,
+    whole_number_argument,
+)
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
@@ -276,10 +283,16 @@ def _absolute_time(value: object, *, argument: str = "until") -> int:
     ``as_whole_number``: an ``int`` is kept as it stands, so a stamp past
     ``2**53`` does not quietly lose its low bit on the way to the wire (finding
     P.11b-5).
+
+    Every caller writes the returned second into an f-string, so a whole second
+    past the interpreter's integer-string limit would raise its bare
+    ``ValueError`` there; the shared digit gate refuses it here instead, in
+    either sign (review L.5h3, README §Arguments out of range).
     """
     whole = as_count(value)
     if whole is None or whole < _MIN_ABSOLUTE_TIME:
         _refuse(argument, value)
+    _refuse_unspellable_integer(whole)
     return whole
 
 
@@ -294,7 +307,10 @@ def _id_segment(value: int | str, *, argument: str) -> str:
     if isinstance(value, bool):
         _refuse(argument, value)
     if isinstance(value, int):
-        return str(value)
+        # An int past the interpreter's digit limit would raise a bare
+        # ``ValueError`` from ``str()``; the helper refuses it typed instead
+        # (review L.5g Major 1, README §Arguments out of range).
+        return str(whole_number_argument(value))
     if isinstance(value, str):
         text = value.strip()
         if text and text.lstrip("-").isdigit():

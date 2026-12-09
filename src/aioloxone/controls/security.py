@@ -21,7 +21,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
-from aioloxone.controls._shared import format_wire_number, whole_number_argument
+from aioloxone.controls._shared import _refuse_unspellable_integer, format_wire_number, whole_number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
@@ -230,6 +230,10 @@ def alarm_ack_command() -> str:
 
 def _arm_mode(mode: AlarmArmMode | str) -> AlarmArmMode:
     """Validate an arm mode; an unknown word is an enumeration refusal."""
+    # An int past the interpreter's digit limit would raise a bare
+    # ``ValueError`` from ``str()`` below; refuse it typed first (review
+    # L.5g Major 1, README §Arguments out of range).
+    _refuse_unspellable_integer(mode)
     text = mode.value if isinstance(mode, AlarmArmMode) else str(mode).strip()
     try:
         return AlarmArmMode(text)
@@ -240,6 +244,10 @@ def _arm_mode(mode: AlarmArmMode | str) -> AlarmArmMode:
 
 def _alarm_action(action: AlarmAction | str) -> AlarmAction:
     """Validate an alarm action word; an unknown word is an enumeration refusal."""
+    # An int past the interpreter's digit limit would raise a bare
+    # ``ValueError`` from ``str()`` below; refuse it typed first (review
+    # L.5g Major 1, README §Arguments out of range).
+    _refuse_unspellable_integer(action)
     text = action.value if isinstance(action, AlarmAction) else str(action).strip()
     try:
         return AlarmAction(text)

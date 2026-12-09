@@ -338,6 +338,21 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   as the loopback fake already did. Before, the arming table carried the
   fake's default icon, so a test that named an icon before `start_updates()`
   silently read the default (WP-P.10e).
+- The command builders the L.5g review named no longer raise a bare Python
+  `ValueError` for an integer past the interpreter's integer-string limit:
+  `override_command`, `alarm_arm_command`, `alarm_command`,
+  `jalousie_auto_command` and `secured_details_request` refuse such an
+  integer with `argument_out_of_range` before it is spelled,
+  `totals_command` and `command_action` name it by sign and digit count in
+  their message, and a rocker direction the table does not carry refuses
+  typed instead of raising an unspellable `KeyError`. The same gates reach
+  `ventilation_timer_command` and `node_value_command`, and
+  `LightControllerV2.command_change_mood` and `command_learn` refuse a mood
+  id of that shape with the typed word rather than the interpreter's error.
+  The `until` slot of `override_command` and the three `ClimateControllerUS`
+  timer builders read their end time through the same gate, so an end time
+  too long to spell refuses there too.
+  (WP L.5h, L.5h2, L.5h3.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
