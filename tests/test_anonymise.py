@@ -1265,8 +1265,12 @@ def test_p11a_an_unknown_section_is_dropped_whole() -> None:
     text = json.dumps(out)
 
     assert "installer" not in out
-    for original in ("Anna Pieters", "2019", "32475123456", "since"):
+    for original in ("Anna Pieters", "32475123456", "since"):
         assert original not in text
+    # The year is searched as its own number: a bare substring reads any room
+    # pseudonym whose digest happens to open with the same digits (WP-L.5n: the
+    # version-7 key put 201963 in one of them).
+    assert re.search(r"(?<!\d)2019(?!\d)", text) is None
     assert sorted(out) == sorted(key for key in document if key in DOCUMENTED_SECTIONS)
     anonymiser.self_check(out)
 

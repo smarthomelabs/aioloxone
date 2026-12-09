@@ -199,6 +199,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   recording made with the previous rules and one made with these share no name
   and no uuid. Recordings made with the new rules say
   `"redaction": {"tool": "aioloxone.anonymise", "version": "6"}`.
+- `aioloxone record` scrubs more URL-shaped values: a scheme glued
+  behind a word character (`x_http://host`, `1z://host`), a scheme longer than
+  sixteen characters, and URL-like forms written without `://` — a
+  protocol-relative `//host.example/x`, a UNC `\\server\share` and a
+  percent-encoded `%3A%2F%2Fhost.example`. These rules change what some values
+  are rewritten to, and the version is part of the key the pseudonyms are
+  derived from; recordings made with them say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "7"}`.
 - Structure files over 5 MiB now load. The limit for one websocket message is
   now 64 MiB: a message must be smaller than 67,108,864 bytes. A larger one is
   refused with an error that names the limit. Before, files over 5 MiB could

@@ -1,4 +1,4 @@
-"""Deterministic, best-effort anonymiser for structure files and recorded wire frames.
+r"""Deterministic, best-effort anonymiser for structure files and recorded wire frames.
 
 **A best-effort local tool.** It exists for one person who wants to share a
 recording of their own Miniserver by their own choice — with a maintainer,
@@ -91,6 +91,13 @@ Known limits (what the review of a recording must still look for):
   spelled-out e-mail addresses, tokens and base64 blobs inside text that is
   kept (a frame's text, a documented reading) are not recognised;
 * the weather table's forecast is kept (owner ruling 2026-12-06);
+* URL-like text without ``://`` is caught only in the shapes the patterns
+  know (WP-L.5n): a protocol-relative ``//host.example/x`` whose host carries
+  a dot, a UNC ``\\server\share`` with its share, and a percent-encoded
+  ``%3A%2F%2Fhost.example``. A single-label ``//printer/jobs``, a
+  ``scheme:/host`` written with one slash, a double-encoded
+  ``%253A%252F%252F``, a ``\\server`` without a share and a bare host are
+  not recognised;
 * the self-check scans for the shapes this module knows and the originals it
   saw; it cannot find what neither describes, and an original shorter than
   three characters — a one-letter host — is not searched for at all, because
@@ -165,7 +172,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "6"
+ANONYMISER_VERSION: Final[str] = "7"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
@@ -188,10 +195,30 @@ _UUID: Final = re.compile(
 )
 #: The Loxone OUI inside a uuid's last block, after its four-digit prefix.
 _UUID_MAC_BLOCK: Final = re.compile(r"(?P<prefix>[0-9a-f]{4})(?P<mac>504f94[0-9a-f]{6})")
-#: Any ``scheme://host`` form. A one-letter scheme counts: RFC 3986 §3.1 reads
-#: ``scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )``, so ``z://host`` is a
-#: URL and its host must not survive (WP-L.5l).
-_URL: Final = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{0,15}://[^\s\"'<>]+")
+#: Any ``scheme://host`` form. A one-letter scheme counts and a scheme has no
+#: length limit: RFC 3986 §3.1 reads ``scheme = ALPHA *( ALPHA / DIGIT / "+" /
+#: "-" / "." )`` without one, so ``z://host`` and a 17-letter scheme are URLs
+#: and their host must not survive (WP-L.5l, WP-L.5n). Nothing anchors the
+#: scheme at its start: a URL glued behind a word character (``x_http://host``,
+#: ``1z://host``) still spells ``http://host`` inside it (WP-L.5n).
+_URL: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+#: A protocol-relative reference ``//nasbox.home.lan/x``: an authority without a
+#: scheme. The host must start with a letter and carry a dot, so a lone ``//``
+#: comment, a slash pair glued into a word and a single-label ``//printer/jobs``
+#: stay ordinary text; a colon before the ``//`` is a scheme the ``_URL`` rule
+#: has already taken (WP-L.5n).
+_RELATIVE_URL: Final = re.compile(r"(?<![\w:/])//(?P<host>[A-Za-z][A-Za-z0-9-]*(?:\.[^\s./@?:#%|<>[\]\\\"']+)+)")
+#: A UNC path ``\\nasbox\share``: a server between two leading backslashes and
+#: the share's backslash. A NetBIOS name has no dot, so those two marks decide
+#: it, and a bare ``\\server`` or a one-backslash Windows path is no match; a
+#: numeric server is left to the address rule, as before (WP-L.5n).
+_UNC_PATH: Final = re.compile(
+    r"(?<![\w\\/])(\\\\)(?P<host>[A-Za-z][A-Za-z0-9_-]*(?:\.[^\s./@?:#%|<>[\]\\\"']+)*)(?=\\)"
+)
+#: A percent-encoded ``://`` (``http%3A%2F%2Fnasbox.home.lan``): a URL inside a
+#: query parameter, in either hex case. The host ends at the next encoded
+#: separator, so ``%2F`` after it stays in the path (WP-L.5n).
+_PERCENT_URL: Final = re.compile(r"(?i:%3a%2f%2f)(?P<host>[A-Za-z][A-Za-z0-9-]*(?:\.[^\s./@?:#%|<>[\]\\\"']+)+)")
 #: E-mail addresses, Unicode-aware (``jörg@müller.de``): ``\w`` is Unicode on ``str``.
 _EMAIL: Final = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+(?![\w-])")
 _CLOUD_HOST: Final = re.compile(r"\b(?:[A-Za-z0-9-]+\.)*loxonecloud\.com(?:/[A-Za-z0-9]+)?", re.IGNORECASE)
@@ -1133,6 +1160,21 @@ class Anonymiser:
             self._fake_ip(host)
         return self._keep(f"{scheme}://host-{self._digest('url', original)[:6]}.example.invalid")
 
+    def _fake_embedded_host(self, match: re.Match[str]) -> str:
+        """Replace the host inside a URL-like form that carries no scheme of its own.
+
+        The whole rewritten form is kept as a pseudonym, like :meth:`_fake_url`
+        keeps a whole URL, so the schema check accepts the value the rewrite
+        wrote (``_settled``) while the host alone stays a needle.
+        """
+        whole = match.group(0)
+        start, end = match.span("host")
+        host = match["host"]
+        if host in self._pseudonyms:
+            return whole
+        replaced = whole[: start - match.start()] + self._fake_host(host) + whole[end - match.start() :]
+        return self._keep(replaced) if replaced != whole else whole
+
     def _fake_host(self, original: str) -> str:
         if original in self._pseudonyms or not original:
             return original
@@ -1190,6 +1232,11 @@ class Anonymiser:
         out = _URL.sub(lambda m: self._fake_url(m.group(0)), text)
         out = _EMAIL.sub(lambda m: self._fake_email(m.group(0)), out)
         out = _CLOUD_HOST.sub(lambda m: self._fake_host(m.group(0)), out)
+        # The scheme-less URL forms (WP-L.5n) run after the e-mail and cloud rules so a
+        # value those rules already rewrite keeps the replacement it had before.
+        out = _RELATIVE_URL.sub(self._fake_embedded_host, out)
+        out = _UNC_PATH.sub(self._fake_embedded_host, out)
+        out = _PERCENT_URL.sub(self._fake_embedded_host, out)
         out = _SEPARATED_MAC.sub(self._fake_separated_mac, out)
         out = _BARE_SERIAL.sub(lambda m: self._fake_serial(m.group(0)), out)
         out = _DOTTED_MAC.sub(lambda m: self._fake_dotted_mac(m.group(0)), out)
@@ -1650,7 +1697,9 @@ class Anonymiser:
     def _rewrite_address(self, value: str) -> str:
         """Rewrite a URL or host field: scrub what the patterns know, replace the rest whole."""
         scrubbed = self.scrub_text(value)
-        if scrubbed != value or value in self._pseudonyms or not value:
+        if scrubbed != value:
+            return self._keep(scrubbed)  # the whole rewritten form is the replacement
+        if value in self._pseudonyms or not value:
             return scrubbed
         return self._fake_host(value)
 

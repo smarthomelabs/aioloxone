@@ -559,6 +559,12 @@ _BASE = house()
 @example(path=[], key="zqxK1", value="zqx://a")
 @example(path=[], key="zqxK2", value="qqq://7:8080/api")
 @example(path=[], key="zqxK3", value="z://0")
+# WP-L.5n: the forms the L.5l review left open — a scheme glued to a word character
+# (the pattern must not anchor the scheme to a word boundary) and a scheme longer
+# than the 16 characters RFC 3986 §3.1 sets no limit on.
+@example(path=[], key="zqxK4", value="x_http://nas.synthetica.lan")
+@example(path=[], key="zqxK5", value="1z://nas.synthetica.lan")
+@example(path=[], key="zqxK6", value="abcdefghijklmnopq://nas.synthetica.lan")
 def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
     path: list[int], key: str, value: object
 ) -> None:
@@ -577,6 +583,9 @@ def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
 #: Every ``scheme://host`` form of the pinned example and its neighbours, with the host
 #: each one must keep as an original: the whole URL leaves the output, and the host alone
 #: is a needle that reads its own name — never a year, and never hidden by a root dot.
+#: The last three are WP-L.5n: a scheme glued to a word character (the old ``\b`` let
+#: these through, in both spellings) and a scheme of 17 letters (the old ``{0,15}``
+#: capped a scheme at 16 characters; RFC 3986 §3.1 sets no limit).
 URL_FORMS = [
     ("zqx://0", "0"),
     ("zqx://a", "a"),
@@ -589,6 +598,9 @@ URL_FORMS = [
     ("zqx://nas.synthetica.lan./x", "nas.synthetica.lan"),
     ("zqx://[2001:db8::1]:80/x", "2001:db8::1"),
     ("zqx://2001:db8::1/x", "2001:db8::1"),
+    ("x_http://nas.synthetica.lan", "nas.synthetica.lan"),
+    ("1z://nas.synthetica.lan", "nas.synthetica.lan"),
+    ("abcdefghijklmnopq://nas.synthetica.lan", "nas.synthetica.lan"),
 ]
 
 
@@ -630,3 +642,86 @@ def test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet() -> N
     with pytest.raises(AnonymiserLeakError) as caught:
         anonymiser.self_check({"note": "the host 2001:db8::1 again"})
     assert caught.value.hits == {"host": 1}
+
+
+#: URL-like forms with no ``://`` to match and the host each one must lose (WP-L.5n
+#: item 3): a protocol-relative reference, a UNC path (two backslashes and a share)
+#: and a percent-encoded ``://`` (upper- and lower-case hex). All values synthetic.
+SCHEMELESS_FORMS = [
+    ("//nas.synthetica.lan/x", "nas.synthetica.lan"),
+    ('src="//cdn.synthetica.lan/a.js"', "cdn.synthetica.lan"),
+    ("\\\\nas.synthetica.lan\\share", "nas.synthetica.lan"),
+    ("smb:\\\\nasbox\\share", "nasbox"),
+    ("http%3A%2F%2Fnas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3a%2f%2fnas.synthetica.lan%2Fx", "nas.synthetica.lan"),
+]
+
+
+@pytest.mark.parametrize(("value", "host"), SCHEMELESS_FORMS)
+def test_l5n_a_url_like_form_without_a_scheme_loses_its_host(value: str, host: str) -> None:
+    # The documented address field again for the structure row, plus the two other
+    # ways such a value leaves a recording: as scrubbed free text and nested in a
+    # JSON string inside a text frame (the frame path parses the JSON first, so the
+    # host must die inside the string value, not only in the raw frame text).
+    anonymiser = Anonymiser(1)
+    document = house()
+    document["msInfo"]["localUrl"] = value
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out, ensure_ascii=False)
+    frame = anonymiser.frame(json.dumps({"LL": {"control": "jdev/sps/keep", "value": value}}))
+    scrubbed = anonymiser.scrub_text(value)
+
+    assert host not in text
+    assert isinstance(frame, str)
+    assert host not in json.loads(frame)["LL"]["value"]
+    assert host not in scrubbed
+    anonymiser.self_check(out, frame)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"kept {host}"})
+    assert "host" in caught.value.hits
+
+
+#: Ordinary values the L.5l review lists as must-not-change, plus the neighbours of
+#: each new pattern: a lone ``//`` comment, a slash pair glued into a word, a Windows
+#: path with one backslash, a bare server name without a share, ratios and versions.
+ORDINARY_URL_NEIGHBOURS = [
+    "12:30",
+    "07:50:12",
+    "16:9",
+    "the ratio a:b is 2:1",
+    "C:\\x",
+    "C:\\Users\\synth\\note.txt",
+    "1.2.3",
+    "Note: buy milk",
+    "// this is a comment",
+    "//fixme later",
+    "a//b",
+    "end//start",
+    "4711 W",
+    "21.5 °C",
+    "\\\\nasbox",
+]
+
+
+@pytest.mark.parametrize("text", ORDINARY_URL_NEIGHBOURS)
+def test_l5n_ordinary_values_survive_every_url_rule(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    assert anonymiser.scrub_text(text) == text
+    frame = anonymiser.frame(json.dumps({"LL": {"control": "jdev/sps/keep", "value": text}}))
+    assert isinstance(frame, str)
+    assert json.loads(frame)["LL"]["value"] == text
+    anonymiser.self_check({"note": text}, frame)
+
+
+def test_l5n_a_plain_url_keeps_its_scrubbed_shape() -> None:
+    # A value v6 already scrubbed must still be a scrubbed URL of the same shape:
+    # the relaxation of ``_URL`` adds matches, it takes none away (fuzzed over the
+    # old pattern; see the WP-L.5n report).
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.scrub_text("http://10.77.0.43:80")
+
+    assert out.startswith("http://host-")
+    assert out.endswith(".example.invalid")
