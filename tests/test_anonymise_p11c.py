@@ -651,9 +651,11 @@ def test_p11c_a_bare_ipv6_url_authority_is_no_needle_for_its_first_hextet() -> N
     assert caught.value.hits == {"host": 1}
 
 
-#: URL-like forms with no ``://`` to match and the host each one must lose (WP-L.5n
-#: item 3): a protocol-relative reference, a UNC path (two backslashes and a share)
-#: and a percent-encoded ``://`` (upper- and lower-case hex). All values synthetic.
+#: URL-like forms with no plain ``://`` and the host each one must lose (WP-L.5n
+#: item 3 and review L.5n M1 / minors 1 and 2): protocol-relative references, UNC
+#: paths (with the Windows long-path prefixes and a mixed share separator),
+#: percent-encoded and half-encoded ``://`` (either hex case), and an authority
+#: written only in encoded form. All values synthetic.
 SCHEMELESS_FORMS = [
     ("//nas.synthetica.lan/x", "nas.synthetica.lan"),
     ('src="//cdn.synthetica.lan/a.js"', "cdn.synthetica.lan"),
@@ -661,6 +663,26 @@ SCHEMELESS_FORMS = [
     ("smb:\\\\nasbox\\share", "nasbox"),
     ("http%3A%2F%2Fnas.synthetica.lan", "nas.synthetica.lan"),
     ("http%3a%2f%2fnas.synthetica.lan%2Fx", "nas.synthetica.lan"),
+    # review L.5n M1: after a written %3A%2F%2F the whole encoded authority is
+    # an URL — no dot required, %40 user info and %3A port included.
+    ("http%3A%2F%2Fnasbox%2Fx", "nasbox"),
+    ("http%3A%2F%2Fnasbox%3A8080", "nasbox"),
+    ("http%3A%2F%2Fuser%40nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3A%2F%2Fuser%3Apw%40nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http%3A%2F%2Fnas%2Esynth%2Elan", "nas%2Esynth%2Elan"),
+    # half-encoded :// (one of the two halves encoded)
+    ("http%3A//nas.synthetica.lan", "nas.synthetica.lan"),
+    ("http:%2F%2Fnas.synthetica.lan", "nas.synthetica.lan"),
+    # review L.5n minor 1: a host may start with a digit or an underscore and
+    # may spell a non-ASCII name (RFC 1123, IDN).
+    ("//1nas.synthetica.lan/x", "1nas.synthetica.lan"),
+    ("//_svc.synthetica.lan", "_svc.synthetica.lan"),
+    ("//nås.synthetica.lan/x", "nås.synthetica.lan"),
+    ("\\\\1nasbox\\share", "1nasbox"),
+    ("\\\\?\\UNC\\nasbox\\share", "nasbox"),
+    ("\\\\nasbox/share", "nasbox"),
+    # review L.5n minor 2: a colon the scheme rule did not consume
+    ("://nas.synthetica.lan/x", "nas.synthetica.lan"),
 ]
 
 
@@ -691,7 +713,8 @@ def test_l5n_a_url_like_form_without_a_scheme_loses_its_host(value: str, host: s
 
 #: Ordinary values the L.5l review lists as must-not-change, plus the neighbours of
 #: each new pattern: a lone ``//`` comment, a slash pair glued into a word, a Windows
-#: path with one backslash, a bare server name without a share, ratios and versions.
+#: path with one backslash, a bare server name without a share, ratios and versions,
+#: and the all-digit and encoded look-alikes of the review L.5n patterns.
 ORDINARY_URL_NEIGHBOURS = [
     "12:30",
     "07:50:12",
@@ -708,6 +731,15 @@ ORDINARY_URL_NEIGHBOURS = [
     "4711 W",
     "21.5 °C",
     "\\\\nasbox",
+    "//1.2.3",
+    "//etc/passwd",
+    "see :// later",
+    "std::vector",
+    "\\\\.\\pipe\\synth",
+    "\\\\wsl$\\synth\\x",
+    "\\\\?\\C:\\synth",
+    "50%2F50",
+    "%3A%2F%2F alone",
 ]
 
 
@@ -720,6 +752,31 @@ def test_l5n_ordinary_values_survive_every_url_rule(text: str) -> None:
     assert isinstance(frame, str)
     assert json.loads(frame)["LL"]["value"] == text
     anonymiser.self_check({"note": text}, frame)
+
+
+#: URL-like forms the rewrite still leaves alone — every one a documented limit in
+#: the module docstring, pinned so a future change notices when one starts to
+#: match (or stops to). A single-label ``//printer/jobs`` and an all-digit first
+#: label have the shape of a ``//`` comment; ``1://`` puts only digits before
+#: the colon, where a host after a letter-led scheme is taken by ``_URL``; a
+#: ``\\server`` without its share and a ``scheme:/host`` with one slash are the
+#: shapes the rules give up on purpose; double-encoding writes no ``%3A%2F%2F``.
+DOCUMENTED_LIMIT_FORMS = [
+    "//printer/jobs",
+    "//1.2 upgrade",
+    "1://nas.synthetica.lan",
+    "\\\\nasbox",
+    "scheme:/nas.synthetica.lan",
+    "%253A%252F%252Fnas.synthetica.lan",
+]
+
+
+@pytest.mark.parametrize("text", DOCUMENTED_LIMIT_FORMS)
+def test_l5n2_documented_limits_stay_ordinary(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    assert anonymiser.scrub_text(text) == text
+    anonymiser.self_check({"note": text})
 
 
 def test_l5n_a_plain_url_keeps_its_scrubbed_shape() -> None:

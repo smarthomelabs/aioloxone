@@ -72,7 +72,7 @@ async def test_a_recording_is_a_valid_recorded_corpus_entry(house_fake: FakeMini
     assert meta["evidence"] == "O"
     assert meta["generation"] == "gen2"
     assert meta["firmware"] == house_fake.config.firmware_version
-    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "7"}
+    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "8"}
     assert "0.3 s" in meta["notes"]
     assert [line["text"] for line in lines if line["dir"] == "out"][:1] == ["jdev/sps/enablebinstatusupdate"]
     assert any(line["kind"] == "binary" for line in lines)
