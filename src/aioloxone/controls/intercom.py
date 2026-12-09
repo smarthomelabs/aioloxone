@@ -22,7 +22,7 @@ from typing import ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
 from aioloxone.contract import StateValue
-from aioloxone.controls._shared import _refuse_unspellable_integer
+from aioloxone.controls._shared import _refuse_unspellable_integer, _spellable
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
@@ -226,12 +226,16 @@ class SecuredDetails:
 
         This is the only accessor; an unknown channel name is an enumeration
         refusal, so a typo cannot silently return the other channel's pair.
+        The refusal spells the channel message-safe, so a value whose own
+        ``repr`` raises or an integer past the interpreter's integer-string
+        limit refuses with the typed word instead of the value's own
+        exception (review L.5m follow-up).
         """
         if channel == _VIDEO_CHANNEL:
             return (self._video.user, self._video.password)
         if channel == _AUDIO_CHANNEL:
             return (self._audio.user, self._audio.password)
-        msg = f"unknown secured-details channel {channel!r}"
+        msg = f"unknown secured-details channel {_spellable(channel)}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
     def resolve_stream_url(self, parts: StreamAddressParts) -> str:

@@ -16,6 +16,7 @@ file; no expected wire string is retyped.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -38,7 +39,11 @@ from aioloxone.controls.climate import (
     ventilation_speed,
     ventilation_timer_command,
 )
+from aioloxone.controls.intercom import SecuredDetails
+from aioloxone.controls.lighting import LightControllerV2, lightscene_scene_command_by_name
 from aioloxone.controls.media import volume_command
+from aioloxone.controls.security import alarm_arm_command, alarm_command
+from aioloxone.controls.shading import jalousie_auto_command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.parse import parse_structure
 from fixtures import (
@@ -467,6 +472,132 @@ def test_commands_refuse_a_value_whose_repr_raises() -> None:
     assert "<unprintable _Unprintable>" in str(interval)
     volume = _refusal(lambda: volume_command(_wrong(_Unprintable())))
     assert "<unprintable _Unprintable>" in str(volume)
+
+
+#: A text value whose ``repr`` raises: the ``!r`` refusals below run it through
+#: the subclass's own ``__repr__`` (review L.5m follow-up).
+class _UnprintableText(str):
+    """A ``str`` subclass whose ``repr`` raises: a refusal must not spell it with ``!r``."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        msg = "a refusal message must not repr() the refused value"
+        raise RuntimeError(msg)
+
+
+def _light_controller() -> LightControllerV2:
+    """One parsed ``LightControllerV2``: :meth:`command_learn` is a method and needs a block."""
+    entry = make_control(
+        "LightControllerV2",
+        name="Light block",
+        label="light/block",
+        uuid=new_object_id("light/block"),
+        details={},
+    )
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    control = parse_structure(document).all_controls[entry["uuidAction"]]
+    assert isinstance(control, LightControllerV2)
+    return control
+
+
+#: The refusals that still spelled the refused value through ``!r`` or ``str()``
+#: on main (the flagged list of the review L.5m follow-up, measured on cb1fc4a):
+#: the value to hand the builder, the call to make, the refusal word it already
+#: uses, and the way the refusal must name the value once it spells it
+#: message-safe.
+REFUSAL_SITES: tuple[tuple[str, object, Callable[[Any], object], str, str], ...] = (
+    (
+        "alarm arm mode",
+        _Unprintable(),
+        lambda value: alarm_arm_command(_wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _Unprintable>",
+    ),
+    (
+        "alarm action",
+        _Unprintable(),
+        lambda value: alarm_command(_wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _Unprintable>",
+    ),
+    (
+        "jalousie auto mode",
+        _Unprintable(),
+        lambda value: jalousie_auto_command(_wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _Unprintable>",
+    ),
+    (
+        "secured-details channel",
+        _Unprintable(),
+        lambda value: SecuredDetails().credential(_wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _Unprintable>",
+    ),
+    (
+        "learned mood name",
+        _UnprintableText("a/b"),
+        lambda value: _light_controller().command_learn(3, _wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _UnprintableText>",
+    ),
+    (
+        "scene name by name",
+        _UnprintableText("a/b"),
+        lambda value: lightscene_scene_command_by_name(_wrong(value)),
+        "argument_out_of_range",
+        "<unprintable _UnprintableText>",
+    ),
+    (
+        "learned mood name that is not text",
+        object(),
+        lambda value: _light_controller().command_learn(3, _wrong(value)),
+        "argument_out_of_range",
+        "must be text, not object",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("site", "value", "call", "word", "naming"),
+    REFUSAL_SITES,
+    ids=[site for site, *_ in REFUSAL_SITES],
+)
+def test_these_refusals_name_a_value_they_cannot_spell(
+    site: str,
+    value: object,
+    call: Callable[[Any], object],
+    word: str,
+    naming: str,
+) -> None:
+    """None of these refusals runs the refused value's own ``str`` or ``repr`` (review L.5m follow-up).
+
+    Measured on main: the first four raised the value's own ``RuntimeError``,
+    from ``str()`` on the argument or from the message's ``!r``; the
+    learned-mood name raised a bare ``AttributeError`` before the message when
+    the name was not text at all. Each refusal keeps its own word and its own
+    ``LoxoneArgumentError``; only the spelling of the refused value changes.
+    """
+    error = _refusal(lambda: call(value), word)
+    assert naming in str(error), site
+    assert "must not repr()" not in str(error), site
+
+
+def test_secured_details_names_an_integer_the_interpreter_cannot_spell() -> None:
+    """The secured-details channel refusal owed the integer-limit word too.
+
+    An integer past ``sys.get_int_max_str_digits()`` raised the interpreter's
+    bare ``ValueError`` at ``SecuredDetails.credential`` on main; the refusal
+    names it by its digit count (review P.11e item 2, backlog L.5g item 3).
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    for value in (10**limit, -(10**limit)):
+        error = _refusal(lambda value=value: SecuredDetails().credential(_wrong(value)))
+        assert "digits" in str(error)
 
 
 @pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])
