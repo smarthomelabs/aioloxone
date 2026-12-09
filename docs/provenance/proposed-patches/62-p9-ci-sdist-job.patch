@@ -1,4 +1,4 @@
-WP-P.9 owner patch 62: a CI job that runs the extracted sdist's tests (finding L-M9).
+WP-P.9 owner patch 62 (re-cut at P.9b): a CI job that runs the extracted sdist's tests (finding L-M9).
 
 ``ci.yaml``'s ``build`` job built the sdist and content-checked it, and
 ``release.yaml`` did the same before publishing, but no job ever *ran* the suite
@@ -13,15 +13,25 @@ runs ``pytest`` from the extracted tree, which is what a distro packager does
 with it.
 
 ``uv sync --group dev`` resolves from PyPI on purpose: no lockfile ships in an
-sdist, so the extracted tree starts the way a packager's does.
+sdist, so the extracted tree starts the way a packager's does. The sync step
+therefore carries ``env: UV_FROZEN: "0"`` - the re-cut's one change.
+``ci.yaml`` sets ``UV_FROZEN: "1"`` for the whole workflow, which is right
+everywhere ``uv.lock`` ships, but the extracted archive has no lockfile and the
+first run of the delivered patch died with "Unable to find lockfile at
+uv.lock, but UV_FROZEN=1 was provided" (P.9b review, item 2). A step-level
+``env`` is the narrow override: every other step in the job still runs frozen,
+and ``uv`` honours the variable (``--frozen`` is not passed there).
 
 ``.github/workflows/`` is an owner-only path, so this is delivered here and
-never applied by an agent. Base: ``main`` ``137717d``.
+never applied by an agent. Base: ``main`` ``137717d``; verified with
+``git apply --check`` on ``main`` and on ``wp/P.9`` ``781cf7b``. This re-cut
+supersedes the file delivered by P.9 (sha256 ``9e0a9ead…``, named in the P.9
+report section 6); the P.9b report names the new hash.
 
 diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
 --- a/.github/workflows/ci.yaml
 +++ b/.github/workflows/ci.yaml
-@@ -273,3 +273,40 @@
+@@ -273,3 +273,43 @@ jobs:
            VERSION="$(python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
            echo "tag=${TAG} pyproject=${VERSION}"
            test "${TAG}" = "${VERSION}"
@@ -55,10 +65,13 @@ diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
 +          echo "root=${root}" >>"$GITHUB_OUTPUT"
 +      - name: The extracted sdist runs its own tests
 +        working-directory: ${{ steps.extract.outputs.root }}
++        # The workflow-wide UV_FROZEN=1 is right everywhere else, where uv.lock
++        # ships, and wrong here: an sdist carries no lockfile, so `uv sync` in
++        # the extracted tree resolves the dev group from PyPI the way a
++        # packager's does and would refuse to run frozen (P.9b review, item 2).
++        env:
++          UV_FROZEN: "0"
 +        run: |
 +          set -euo pipefail
-+          # No lockfile ships, so this resolves the dev group from PyPI: the
-+          # extracted tree is an sdist, not a checkout, and a packager starts
-+          # the same way.
 +          uv sync --group dev
 +          uv run --no-sync pytest -q -p no:cacheprovider

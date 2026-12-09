@@ -1,0 +1,46 @@
+WP-P.9b owner patch 63: the publish job must check the repository out (finding P.9b Blocker 1).
+
+``release.yaml``'s ``publish`` job is the last gate before an artefact is public:
+after ``actions/download-artifact`` it runs
+``python3 scripts/check_package_contents.py dist`` on what it downloaded. That job
+never had an ``actions/checkout`` step (the workflow's only two checkouts were in
+``quality`` and ``build``), and a runner starts with an empty workspace, so on a
+tag the step died with
+
+    can't open file '/home/runner/work/aioloxone/aioloxone/scripts/check_package_contents.py': [Errno 2] No such file or directory
+
+exit 2. ``publish`` went red and ``v0.2.0`` could not be published at all. The gap
+came in with owner patch 14, which added the gate step without the checkout, and
+the report for P.9 claimed the gate "runs again on the downloaded artefacts, which
+is the last moment before they are public" - true only if the script is there to
+run, which it was not.
+
+Adding the checkout fixes it in the direction that keeps the gate: the script then
+scans the ``dist/`` the download step filled, exactly as the step's comment
+intends. The artefact-name check below it reads only the artefact names and needs
+nothing from the tree, so it is unchanged.
+
+Like every other action in this workflow the checkout is pinned by full commit SHA
+with the tag in the comment, and it reuses the SHA ``quality`` and ``build``
+already use (``v7.0.1``), so no new third-party commit enters the release path.
+
+``.github/workflows/`` is an owner-only path, so this is delivered here and never
+applied by an agent. Base: ``main`` ``137717d``; verified with ``git apply --check``
+on ``main`` and on ``wp/P.9`` ``781cf7b``.
+
+diff --git a/.github/workflows/release.yaml b/.github/workflows/release.yaml
+--- a/.github/workflows/release.yaml
++++ b/.github/workflows/release.yaml
+@@ -118,6 +118,12 @@ jobs:
+     permissions:
+       id-token: write   # trusted publishing and attestations; nothing else
+     steps:
++      # A runner starts with an empty workspace, and the content gate below is
++      # a script in this repository: without a checkout here the gate cannot
++      # run and no tag can publish (P.9b review, item 1; the gap came in with
++      # owner patch 14, which added the gate step but no checkout). Pinned by
++      # commit SHA like every other action in this workflow.
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5.0.0
+         with:
+           name: dist
