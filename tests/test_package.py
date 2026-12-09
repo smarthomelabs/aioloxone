@@ -147,9 +147,14 @@ def test_built_artefacts_carry_no_repository_process_files(tmp_path: Path) -> No
     Non-vacuous: remove the ``include`` list from
     ``[tool.hatch.build.targets.sdist]`` and this fails on the first offender
     (``docs/rework/``, ``.github/workflows/ci.yaml``, the owner patches).
+
+    ``_contents()`` runs before ``_build()``: a packager running this suite from
+    an extracted archive has no ``scripts/`` to load (finding L-M9) and often no
+    network to fetch a build backend with, so it must skip before ``uv build``
+    tries to resolve ``hatchling`` (P.9b review, item 3).
     """
-    sdist, wheel = _build(tmp_path)
     contents = _contents()
+    sdist, wheel = _build(tmp_path)
     report = contents.check(tmp_path)
     assert not report.offenders, "the release carries repository files:\n" + "\n".join(report.offenders)
     assert len(report.listing) == 2, "both artefacts must be listed, so an empty scan cannot look like a pass"
@@ -168,9 +173,12 @@ def test_sdist_still_ships_what_a_packager_needs(tmp_path: Path) -> None:
 
     A packager builds and tests from the sdist, so the library, its licence,
     the contract, the schemas and the library's own tests have to be in it.
+
+    Skips before ``_build()`` off an archive for the same reason as the test above.
     """
+    contents = _contents()
     sdist, _ = _build(tmp_path)
-    members = set(_contents().archive_members(sdist))
+    members = set(contents.archive_members(sdist))
     for required in (
         "src/aioloxone/__init__.py",
         "src/aioloxone/py.typed",
