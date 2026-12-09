@@ -193,7 +193,7 @@ def _command_number(value: object) -> float:
     _refuse_unspellable_integer(value)
     number = as_number(value)
     if number is None:
-        msg = f"{value!r} is not a finite number"
+        msg = f"{_spellable(value)} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return number
 
@@ -240,14 +240,19 @@ def _spellable(value: object) -> str:
     in words rather than as a prefix on the same sentence, and spells anything
     else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).  The
     threshold it compares against is built once per limit
-    (:func:`_digit_limit_threshold`).
+    (:func:`_digit_limit_threshold`). A ``repr`` of its own may raise —
+    nothing pins a class's ``__repr__`` — and a refusal must not leak that
+    either: such a value is named by its type instead (backlog L.5m item 1).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
         if limit and abs(value) >= _digit_limit_threshold(limit):
             name = "a negative integer" if value < 0 else "an integer"
             return f"{name} of more than {limit} digits"
-    return repr(value)
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001 - a caller's own ``__repr__`` may raise anything; the refusal must not leak (backlog L.5m item 1)
+        return f"<unprintable {type(value).__name__}>"
 
 
 def _refuse_non_finite(value: float) -> float:
@@ -336,7 +341,7 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
     _refuse_boolean(value)
     number = instant_number(value)
     if number is None or (isinstance(number, float) and not number.is_integer()):
-        msg = f"{value!r} is not a whole number"
+        msg = f"{_spellable(value)} is not a whole number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     whole = int(number)
     if clamp and minimum is not None:
