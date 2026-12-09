@@ -349,3 +349,104 @@ None.
 * No change to `_check_shapes` (unchanged position from the L.5n report).
 * The reviewed head's `_IPV6_CANDIDATE` and coordinate rules were not touched; the
   anchor change was checked against their inputs (200 kB runs in both alphabets).
+
+# WP L.5n3: fix round 2 (the last) for the L.5n review (linear encoded userinfo, minor 4, report correction)
+
+Branch `wp/L.5n-anonymise-url-forms`, `9a97641..HEAD`. The recheck (Opus) said
+FIX FIRST: one new quadratic regex (N1), minor 4 neither fixed nor mentioned,
+and one wrong sentence in the L.5n2 report. All values synthetic, no
+recordings, no network; every probe ran against the anonymiser of this tree
+(main comparisons through a `git archive` export of `8452044` in scratch, with
+`__file__` checked).
+
+## N1: `_PCT_USERINFO` is anchored — fixed (commit `9fe16b5`)
+
+`re.compile(r"(?i:.*%40)")` was unanchored, so the `.sub` in `_encoded_host`
+retried the greedy `.*` from every position of a percent-encoded authority run
+that holds no `%40` — the B2 defect class reached through the M1 fix. The fix
+is the anchor `(?i:\A.*%40)`. No output changes: the leftmost match of the
+unanchored pattern already started at position zero and the greedy `.*` still
+reaches the last `%40`; the 635 pre-existing anonymise and CLI tests, which pin
+pseudonym digests, pass unchanged.
+
+Tests first, red on head: `test_l5n3_scrubbing_a_long_encoded_url_run_stays_linear`,
+the two shapes the recheck names, ~400 kB rows, limit 1.0 s:
+
+| shape | head `9a97641` (test fails) | this head | main `8452044` |
+|---|---|---|---|
+| `"http%3A%2F%2F" + "A" * 400_000` (400 013 chars) | 63.38 s | 0.057 s | 0.113 s |
+| `"%3a%2f%2fa" + "%3a" * 133_331` (400 003 chars) | 114.65 s | 0.077 s | — (form unknown to main) |
+
+Non-vacuous: reverting the anchor is what head is, and the measured red run above
+(`2 failed` at 63.38 s and 114.65 s) was executed on `9a97641` before the fix
+went in.
+
+## Minor 4: the `//user:pw@host` user — pinned as a documented limit (commit `f52b609`)
+
+The brief's choice, answered with **pin, not scrub**. In `//user:pw@nas/x` the
+e-mail rule runs first and rewrites `pw@nas.synthetica.lan` as an address: the
+output `//user:user-<d6>@example.invalid/x` loses the password and the host,
+and only the name before the colon survives. Closing that word would mean
+moving the scheme-less rules before the e-mail rule — the documented order that
+lets an already-rewritten value keep its replacement — and would re-pseudonym
+every e-mail in every recording, to close a leak carrying neither password nor
+host. The module docstring's Known limits now names the shape and
+`test_l5n3_a_scheme_less_reference_keeps_its_user_as_a_documented_limit` pins
+the exact replacement shape plus that the original still trips the self-check.
+Probed on `8452044`: identical there, so a limit, not a regression.
+
+## Report correction: "Nothing ordinary newly scrubs" was wrong
+
+L.5n2 stated that no ordinary value newly scrubs. The recheck named four that
+main keeps and head scrubs; I re-probed all four on both trees. They are
+accepted behaviour, listed here:
+
+| value | main `8452044` | head | rule behind it |
+|---|---|---|---|
+| `x ://y.z` | kept | `x ://host-<d6>.example.invalid` | the `:`-before-`//` alternative of `_RELATIVE_URL` |
+| `//1st.floor` | kept | `//host-<d6>.example.invalid` | first label only needs a letter or `_` somewhere |
+| `//_x.y` | kept | `//host-<d6>.example.invalid` | same |
+| `\\a/b` (written `\\\\a/b`) | kept | `\\host-<d6>.example.invalid/b` | `_UNC_PATH` accepts the forward-slash share separator |
+
+All four err toward scrubbing — ordinary text becomes an `example.invalid`
+pseudonym rather than a host slipping through — the same safe-side trade the
+already-accepted over-scrubs (`//config.yaml`, `//a.b`, JSON-escaped Windows
+paths) make, so no rule change and no `ORDINARY_URL_NEIGHBOURS` row (that list
+pins kept values; these are scrubbed).
+
+## Gates (all `uv run --frozen`, `-p no:cacheprovider`)
+
+```
+pytest -q tests/test_anonymise.py tests/test_anonymise_p11c.py tests/cli
+  638 passed in 72.95s
+pytest -q (full)
+  4861 passed in 372.84s      (4858 from the recheck + the 3 new rows/tests)
+mypy                Success: no issues found in 202 source files
+ruff check          All checks passed!
+ruff format --check 203 files already formatted
+```
+
+`prek run --all-files` was not rerun as a standalone command: both commits
+passed every pre-commit hook (ruff, ruff format, mypy --strict, gitleaks,
+protected files, provenance gate, fast pytest) with Passed.
+`scripts/check_coverage.py` was not rerun: nothing was removed from any module
+(a regex anchor, a docstring bullet, two tests) and the full suite is green.
+
+## Version and CHANGELOG
+
+No bump and no CHANGELOG edit: this round changes no output. The anchor leaves
+every replacement byte-identical (the pinned digests above) and minor 4 is
+documentation, so version 8 and the merged L.5n entry stay accurate.
+
+## Questions
+
+None.
+
+## What I did not do
+
+* No owner patches: no protected path touched.
+* The recheck's two undocumented low-risk leaks (`path//nas.synth.lan/x` and
+  `x\\nasbox\share` — a `//`/`\\` glued behind a word character) stay as they
+  are; the brief limits this round to N1, minor 4 and the report claim.
+* No pipeline reordering and no `_EMAIL` change (the minor 4 fix option).
+* No touch to `tests/fixtures/recorded/`, `_URL`, `_PERCENT_URL` or the version.
