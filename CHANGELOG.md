@@ -371,6 +371,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   it now spells the value the caller passed.
   (Backlog L.5j.)
 
+- Control text no longer raises a bare Python `ValueError` for an integer
+  past the interpreter's integer-string limit — the shared text reader
+  answers the empty text for it, and with it every reader that renders
+  names and labels through it — and the IRC daytimer's temperature reader
+  answers no id instead of a bare `OverflowError` for an integer beyond the
+  float range.
+  (Backlog L.5k.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair

@@ -126,13 +126,23 @@ def text_or_empty(value: object) -> str:
 def render_text(value: object) -> str:
     """Render *value* as display text; bools and the unreadable render empty.
 
-    Numbers render through :func:`str`; everything that is not text or a number
-    carries no text at all [README §Value reading rules 1-3].
+    Numbers render through :func:`str`, except an integer past the interpreter's
+    integer-string limit, which is unreadable and renders empty; everything that
+    is not text or a number carries no text at all
+    [README §Value reading rules 1-3].
     """
     if isinstance(value, str):
         return value
     whole = instant_number(value)
-    return "" if whole is None else str(whole)
+    if whole is None:
+        return ""
+    try:
+        return str(whole)
+    except ValueError:
+        # An integer past the interpreter's integer-string limit cannot be
+        # spelled; that is an unreadable value, and the empty text is this
+        # module's answer for one.
+        return ""
 
 
 def text_or_none(value: object) -> str | None:

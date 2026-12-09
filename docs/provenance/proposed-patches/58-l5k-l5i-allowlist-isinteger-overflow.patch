@@ -1,0 +1,56 @@
+# Proposed patch 58 — WP L.5k2: one `exact` allow-list entry for the
+# `float(...).is_integer()` / `except OverflowError:` idiom
+# (`allowlist-final.toml`).
+#
+# Applies inside the P.1 provenance worktree's `prov/` directory, where the file
+# lives: `git apply 58-l5k-l5i-allowlist-isinteger-overflow.patch` there. It is
+# not a diff against a repository path of `aioloxone`, so it is not applied by
+# that repository's own `git apply`.
+#
+# Base and order: cut against `allowlist-final.toml` **after patches 55 and 56**
+# — the 363-line file whose last entry is 56's
+# `reexport-header-src-aioloxone-testing`, blob `9510570`, which is 56's own
+# post-image (sha256
+# `719b79935f62b00190730da30a5037bf1caeaad8468fd4bde4bbcd69acbe7817`). Apply 55,
+# then 56, then 58; all three append at the same end-of-file anchor, so a later
+# end-of-file entry means regenerating this one rather than forcing it. Proven
+# with `git apply --check` on a copy of that file, and by rerunning the gate with
+# the patched copy as `PROVENANCE_ALLOWLIST`.
+#
+# The entry is a part-3 idiom in that file's header ("universal language idioms
+# … each reason naming every file it fires in"). WP L.5k adds the
+# `try: integral = float(value).is_integer()` / `except OverflowError:` guard to
+# `IRCDaytimer.temperature_id_at`, and without the entry `similarity.py` over
+# `src tests` flags `src/aioloxone/controls/daytimer.py` in the **exact** pass: 1
+# of that file's 390 grams, lines 483-485, share 0.26 %, against
+# `reference@d266d8e:custom_components/loxone/sensor.py`; the shape pass finds
+# nothing (0 of 289 grams). The same fifteen-token run sits in
+# `PoolDaytimer.cycle_id` on `wp/L.5i-decode-errors` and flags there for the same
+# reason, so one entry covers both and neither block is reshaped (owner ruling
+# 2026-12-09).
+#
+# The exact hit's own twenty-token window is
+# `value , bool ) or not isinstance ( value , ( int , float ) ) : return None try`:
+# it opens on the pre-existing `isinstance` guard and closes on the `try` this
+# entry masks, so masking the idiom clears the hit without excusing the guard,
+# which is ordinary code. Measured with the entry applied: `flagged 0`.
+#
+# The sequence below is this repository's own token stream
+# (`tokenise(source, "exact")` over `daytimer.py` lines 485-487, both sites'
+# identical run), never text from a reference file.
+---
+diff --git a/allowlist-final.toml b/allowlist-final.toml
+index 9510570..ccfdde4 100644
+--- a/allowlist-final.toml
++++ b/allowlist-final.toml
+@@ -361,3 +361,10 @@ pass = "shape"
+ tokens = "import N as N from N import N , N from . N import N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) if N : from . N import N , N"
+ shape = "import N as N from N import N , N from . N import N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) if N : from . N import N , N"
+ reason = "language idiom: import/re-export header. Pure import statements and `if TYPE_CHECKING` imports in src/aioloxone/testing/__init__.py (lines 44-92): the stdlib imports, the WP-P.10 `from .client import FakeClient` line and the kit's corpus, replay, fake-device, structure-id and harness lists. An import list states which public names a module uses; it carries no logic. Dumped from this repository's own masked token stream (tokenise(source, shape) over those lines), never from a reference file."
++
++[[allow]]
++id = "idiom-is-integer-overflow-guard"
++pass = "exact"
++tokens = "try : integral = float ( value ) . is_integer ( ) except OverflowError :"
++shape = "try : integral = float ( value ) . is_integer ( ) except OverflowError :"
++reason = "language idiom: `try: integral = float(value).is_integer()` closed by `except OverflowError:`, fifteen tokens that ask 'is this number whole, and one the interpreter can spell as a float at all' — `float()` refuses an integer past the float range where `is_integer` cannot, so the guard has to catch it. It fires in the `temperature_id_at` guard of src/aioloxone/controls/daytimer.py (WP L.5k, this branch) and in the `cycle_id` guard of src/aioloxone/controls/daytimer.py on wp/L.5i-decode-errors (WP L.5i), the same idiom with the same variable name in both; the exact pass flags each block once (1 of 390 grams here) and the shape pass finds nothing. Owner ruling 2026-12-09: allow-list the idiom, do not reshape either block. Dumped from this repository's own token stream (tokenise(source, exact) over daytimer.py lines 485-487), never from a reference file."
