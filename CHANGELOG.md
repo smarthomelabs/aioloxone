@@ -387,7 +387,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `lightscene_scene_command_by_name` and the channel of
   `SecuredDetails.credential` are now spelled through the shared
   message-safe naming, so a value whose own `repr` raises is named by its
-  type and an integer too long to spell by its digit count, and each answers
+  type (and the secured-details channel names an integer too long to spell
+  by its digit count), and each answers
   its own `argument_out_of_range` instead of the value's own exception; a
   name that is not text at all is refused for its type before anything calls
   `strip()` on it.
