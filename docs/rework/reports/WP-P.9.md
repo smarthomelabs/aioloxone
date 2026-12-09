@@ -409,3 +409,187 @@ is the pair `release.yaml`'s artefact-name check wants for tag `v0.2.0`.
   attestation, workflow run or PyPI state is claimed anywhere above.
 
 WP P.9 STATUS: DONE | head 7c96bfe | the fixtures are opt-in, the sdist's suite runs, and six owner patches carry what only the owner may commit
+
+---
+
+# P.9b — fix round 1 (review `P.9-review-ds.md`, verdict FIX FIRST)
+
+Run by the `lib-builder`/`release-engineer` on `wp/P.9-release-hygiene`, starting
+at `f4d4d56`. Every blocker and major in the review is fixed or (for the flake)
+named here; the cheap minors are fixed; the rest are argued below. All work is
+in this repository; protected paths were touched only through proposed patches.
+
+## 0. Commits
+
+| commit | what |
+|---|---|
+| `171d5ae` | `testing: skip the artefact checks before building off an archive` (review item 3) |
+| `ea7d26f` | `testing: fail on a shadowing install in a checkout instead of skipping` (item 5) |
+| `781cf7b` | `docs: name the harness session fixture by its current name in the spec index` (item 6) |
+| `d235863` | `provenance: re-cut patch 62 and deliver patch 63 for the release gates` (items 1, 2) |
+| (this commit) | this report |
+
+## 1. Blocker 1 — the `publish` job could not run its content gate → patch 63
+
+`release.yaml`'s `publish` job had no `actions/checkout` (its first step was
+`actions/download-artifact`), so `python3 scripts/check_package_contents.py dist`
+ran on an empty runner workspace and died with exit 2 on every tag. Delivered as
+`docs/provenance/proposed-patches/63-p9-publish-checkout.patch`: a
+`actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1` step as the
+first step of `publish`, before the download — the SHA already used by `quality`
+and `build`, so no new third-party commit enters the release path, and the
+workflow's SHA-pinning rule holds. The gate then scans the downloaded `dist/` as
+its comment intends; the artefact-name check below it is unchanged.
+
+Proven: `git apply --check` alone on this branch tip and on `main` `137717d`;
+after a chain apply the parsed `publish.steps[0]["uses"]` is the pinned checkout
+(Python/pyyaml check in `/tmp/p9bproof`, output in §6 below).
+
+## 2. Blocker 2 — patch 62 red under `UV_FROZEN=1` → patch 62 re-cut
+
+`ci.yaml` sets `UV_FROZEN: "1"` for the whole workflow; the extracted sdist
+carries no `uv.lock`, so the delivered job's `uv sync --group dev` died on its
+first run. Re-cut `62-p9-ci-sdist-job.patch` adds a step-level
+`env: UV_FROZEN: "0"` to `The extracted sdist runs its own tests` and nothing
+else — the narrowest override: every other step in the job still runs frozen,
+and `uv build`/the content gate in the checkout keep the lockfile guarantee.
+
+Proven on the extracted `0.2.0` archive with an empty uv cache (`/tmp/p9bextract`):
+
+```
+$ env UV_FROZEN=1 uv sync --group dev --offline
+error: Unable to find lockfile at `uv.lock`, but `UV_FROZEN=1` was provided. …
+$ env UV_FROZEN=0 uv sync --group dev --offline
+ + webcolors==25.10.0
+ + yarl==1.25.1
+$ env UV_FROZEN=0 uv run --no-sync pytest -q … tests/protocol/test_framing.py
+91 passed in 1.80s
+```
+
+(The `--offline` here is my cache standing in for CI's network; CI resolves the
+dev group from PyPI on purpose, as the patch header says.)
+
+Old delivered file: sha256 `9e0a9ead9a1d9e67fc6df6dd2473b13fa731323ace1e50824eaba1283d17e8bb`
+(superseded). Re-cut file: sha256 `b856b08ae8a4d1a1ce50bce732cb69d4af679ee13c9c5beacbf00e8c0dfbd659`.
+
+## 3. Major 3 — `tests/test_package.py` built before it skipped → fixed
+
+Both artefact tests now call `_contents()` (which skips off an archive because
+`scripts/` does not ship) before `_build()`. CI strength is unchanged; only the
+extracted-archive case changes from failure to skip.
+
+Non-vacuous: in a second extracted copy of the patched `0.2.0` sdist, reverting
+only the call order (`build` before `contents`) and running
+`tests/test_package.py` with `UV_OFFLINE=1 UV_CACHE_DIR=<empty>` gives
+
+```
+2 failed, 4 passed, 3 skipped     (uv: "Failed to resolve requirements from `build-system.requires` … hatchling … not found in the cache")
+```
+
+while the fixed tree gives `4 passed, 5 skipped` under the same conditions.
+
+## 4. Major 4 — the flake, named not fixed (per brief)
+
+`tests/transport/test_session_lifecycle.py::test_r2_concurrent_runs_share_one_first_pass_grace`
+is **pre-existing** (review: 8/10 fails at base `137717d`, 6/10 at `f4d4d56`; it
+reads the session task's name a tick before it is set). It is not touched by
+this round. Release risk: it can still go red on the `v0.2.0` tag's CI run.
+Measured on this round's tip `d235863`: the whole suite passed with it
+(`4785 passed, 2 skipped`) and 10 isolated reruns gave 10 pass / 0 fail on an
+idle machine.
+
+## 5. Minors
+
+* **Item 5 (fixed, `ea7d26f`)**: `test_importing_the_fake_adds_nothing_to_the_kit_import`
+  now skips only when `(REPO_ROOT / ".git")` is absent (the L-M9 archive test's
+  own condition) and otherwise asserts the measured tree is this one.
+  Non-vacuous: in a checkout with a shadowing install the assertion fires; the
+  pre-fix code skipped there.
+* **Item 6 (fixed, `781cf7b`)**: `docs/spec/README.md` §2.2 harness row names
+  `miniserver_client_session`. `run_harness(client_session=…)` keeps its keyword
+  and that reference was left correct. **Argued, not done:** the same stale name
+  in `docs/spec/contract-pending.md` 1194-1200 stays — that file is a decision
+  log recording the 2026-11-11 ruling with the names of that day; rewriting the
+  log entry is worse than a stale name in it.
+* **Item 7 (sentence corrected here; exclusion kept)**: the §3 sentence's counts
+  are the review's: 27 skips across the eight touched modules; seven `skipif`
+  marks (five `_NEEDS_THE_SNAPSHOT` constants plus two inline) beside the
+  module-level `pytestmark` in `test_gitleaks_allowlist.py`. Rather than rewrite
+  §3 after the fact, §3 is to be read with this correction. The
+  `/tests/corpus/house-2026-11-11` `exclude` line in patch 61 is **kept on
+  purpose**: it bites only if such a directory ever exists again, it costs
+  nothing, and per AGENTS.md rule 9 every future recording gets its own exclude
+  line — deleting the retired one would weaken that pattern for zero gain.
+* **Item 8 (no action, as the review itself concludes)**: `ci.yaml` keeps
+  ref-name pins (only `actions/cache` is SHA-pinned there today); the brief's
+  pinning requirement covers the publishing job, which stays SHA-pinned.
+
+## 6. Proposed patches: committed copies, hashes, apply order
+
+All seven committed under `docs/provenance/proposed-patches/`, base `main`
+`137717d`, verified at this round's tip `d235863`. Apply order:
+**57 → 59 → 58 → 61 → 62 → 63 → 60**.
+
+| # | file | sha256 | alone on branch tip | alone on `main` |
+|---|---|---|---|---|
+| 57 | `57-p9-pytest11-entry-point.patch` | `2327087179e17ac23e67d60c5229549793a364fe659d80a59715dd9bb6701b3f` | OK | OK |
+| 58 | `58-p9-metadata.patch` | `7a2b05c60a47fe7aed7998fad1f196da0cf8c709204f1ffdba4d8ebf3b469e3f` | OK | OK |
+| 59 | `59-p9-version-0.2.0.patch` | `503fb1cd79fe858c713e8421577336f125345306a53509ee0a9f1f8323fb6262` | OK | OK |
+| 60 | `60-p9-changelog-0.2.0.patch` | `336c555597a44ee59ca488e23a0d20b1b9d52020afd484614ff884d3a32513d6` | OK | **no** (see note) |
+| 61 | `61-p9-sdist-test-inputs.patch` | `9ef56ce0b0387271e9e1c1134d102b264462f3bd8dfd70ca798b85caab5155c1` | OK | OK |
+| 62 | `62-p9-ci-sdist-job.patch` (re-cut) | `b856b08ae8a4d1a1ce50bce732cb69d4af679ee13c9c5beacbf00e8c0dfbd659` | OK | OK |
+| 63 | `63-p9-publish-checkout.patch` (new) | `41e481447d1dd9551da683fb6a7ad8e55bb79faf7694825548938dea9285695f` | OK | OK |
+
+Note on 60: its context is the CHANGELOG of this branch (it renames the
+`## Unreleased` heading that holds the 0.2.0 entries, which the branch adds), so
+it cannot apply to a bare `137717d` checkout — it applies after the branch
+merges, which is the real apply moment. Its header's "Base: main 137717d" was
+already imprecise for the same reason; unchanged here, noted for the owner.
+
+Chain `57→59→58→61→62→63→60` applied cleanly in order in `/tmp/p9bproof`; every
+hunk ends on a context or added line and no patch carries trailing whitespace.
+
+## 7. The full-patch run in /tmp (brief's proof)
+
+In `/tmp/p9bproof` (clone of `d235863`, all seven patches applied):
+
+```
+$ uv sync --frozen --offline --group dev          # exit 0, lockfile consistent at 0.2.0
+$ uv run --frozen --offline pytest -q -p no:cacheprovider
+4787 passed in 326.72s (0:05:26)                  # the two pending-patch skips are real assertions now
+$ uv build --offline
+Successfully built dist/aioloxone-0.2.0.tar.gz
+Successfully built dist/aioloxone-0.2.0-py3-none-any.whl
+$ uv run --frozen --no-sync python3 scripts/check_package_contents.py dist
+check_package_contents: no repository-process paths in the sdist or the wheel
+```
+
+And the YAML semantics of the patched workflows parse, with
+`publish.steps[0].uses == actions/checkout@3d3c42e5…` and the sdist suite step
+carrying `{'UV_FROZEN': '0'}` (pyyaml check in the same tree).
+
+## 8. Gates in the worktree at `d235863`, each `uv run --frozen`
+
+```
+$ pytest -q -p no:cacheprovider
+4785 passed, 2 skipped in 315.77s (0:05:15)
+$ python scripts/check_coverage.py
+check_coverage: OK - all 67 modules are above 95.00 %
+$ mypy
+Success: no issues found in 202 source files
+$ ruff check
+All checks passed!
+$ ruff format --check
+203 files already formatted
+```
+
+The two skips are the same pending-owner-patch skips as P.9 §8 (they flip to the
+`4787 passed` above once patches 57 and 61 are applied, which §7 measures).
+Not run in this round: `prek run --all-files` as a batch (every commit ran the
+hook suite, all hooks green, including gitleaks, protected-files and the
+report-only provenance gate) and the `PROVENANCE_TARGETS="src tests"` gate run
+(nothing under `src/` changed). No network was used: every `uv` command carried
+`--frozen`, and the /tmp runs additionally carried `--offline` against the warm
+cache or an empty cache where an offline failure was the point.
+
+WP P.9b STATUS: DONE | head d235863 | both release blockers fixed as patches 62/63, the archive skip-before-build and the shadowing-install guard fixed in tests, flake named pre-existing | report docs/rework/reports/WP-P.9.md#p9b
