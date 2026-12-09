@@ -21,7 +21,12 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
-from aioloxone.controls._shared import _refuse_unspellable_integer, format_wire_number, whole_number_argument
+from aioloxone.controls._shared import (
+    _refuse_unspellable_integer,
+    _spellable,
+    format_wire_number,
+    whole_number_argument,
+)
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
@@ -229,12 +234,24 @@ def alarm_ack_command() -> str:
 
 
 def _arm_mode(mode: AlarmArmMode | str) -> AlarmArmMode:
-    """Validate an arm mode; an unknown word is an enumeration refusal."""
+    """Validate an arm mode; an unknown word is an enumeration refusal.
+
+    A value that cannot spell itself cannot name a mode either: the ``str()``
+    conversion is guarded and such a value is refused with the same
+    ``argument_out_of_range`` word, named by ``_spellable``, which never runs
+    the value's own ``str`` (review L.5m follow-up).
+    """
     # An int past the interpreter's digit limit would raise a bare
     # ``ValueError`` from ``str()`` below; refuse it typed first (review
     # L.5g Major 1, README §Arguments out of range).
     _refuse_unspellable_integer(mode)
-    text = mode.value if isinstance(mode, AlarmArmMode) else str(mode).strip()
+    if isinstance(mode, AlarmArmMode):
+        return mode
+    try:
+        text = str(mode).strip()
+    except Exception:  # noqa: BLE001 - a caller's own ``str`` may raise anything; the refusal must not leak it (review L.5m follow-up)
+        msg = f"unknown alarm arm mode {_spellable(mode)}"
+        raise _refuse(msg) from None
     try:
         return AlarmArmMode(text)
     except ValueError:
@@ -243,12 +260,24 @@ def _arm_mode(mode: AlarmArmMode | str) -> AlarmArmMode:
 
 
 def _alarm_action(action: AlarmAction | str) -> AlarmAction:
-    """Validate an alarm action word; an unknown word is an enumeration refusal."""
+    """Validate an alarm action word; an unknown word is an enumeration refusal.
+
+    A value that cannot spell itself cannot name an action either: the
+    ``str()`` conversion is guarded and such a value is refused with the same
+    ``argument_out_of_range`` word, named by ``_spellable``, which never runs
+    the value's own ``str`` (review L.5m follow-up).
+    """
     # An int past the interpreter's digit limit would raise a bare
     # ``ValueError`` from ``str()`` below; refuse it typed first (review
     # L.5g Major 1, README §Arguments out of range).
     _refuse_unspellable_integer(action)
-    text = action.value if isinstance(action, AlarmAction) else str(action).strip()
+    if isinstance(action, AlarmAction):
+        return action
+    try:
+        text = str(action).strip()
+    except Exception:  # noqa: BLE001 - a caller's own ``str`` may raise anything; the refusal must not leak it (review L.5m follow-up)
+        msg = f"unknown alarm action {_spellable(action)}"
+        raise _refuse(msg) from None
     try:
         return AlarmAction(text)
     except ValueError:

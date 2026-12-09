@@ -841,7 +841,7 @@ def lightscene_scene_command_by_name(name: str) -> str:
         msg = f"a scene name must be text, not {type(name).__name__}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     if not name.strip() or "/" in name:
-        msg = f"{name!r} is not a scene name this block can address"
+        msg = f"{_spellable(name)} is not a scene name this block can address"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return f"scene/{name.strip()}"
 
@@ -1112,16 +1112,23 @@ class LightControllerV2(Control):
 
         Both arguments go out verbatim, and either carrying ``/`` would move
         the route rather than the mood, so it refuses with
-        ``argument_out_of_range`` (the same reasoning as the mood token).  That
-        "moodIds < 8 are linked to the appropriate T5 Input" is a fact about
-        the device, not a client-side refusal, and no builder consults it [S].
-        The refusal spells the mood id message-safe, so an integer past the
-        interpreter's integer-string limit refuses with the typed word
-        (review L.5h major 1).
+        ``argument_out_of_range`` (the same reasoning as the mood token).  A
+        name that is not text at all refuses on its type before anything
+        calls ``strip()`` on it — the same rule
+        :func:`lightscene_scene_command_by_name` states.  That "moodIds < 8
+        are linked to the appropriate T5 Input" is a fact about the device,
+        not a client-side refusal, and no builder consults it [S].  The
+        refusal spells both arguments message-safe, so an integer past the
+        interpreter's integer-string limit or a value whose own ``repr``
+        raises refuses with the typed word (review L.5h major 1, review
+        L.5m follow-up).
         """
         token = lcv2_mood_id(mood_id)
+        if not isinstance(name, str):
+            msg = f"a mood name must be text, not {type(name).__name__}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         if token is None or "/" in token or not name.strip() or "/" in name:
-            msg = f"cannot learn mood {_spellable(mood_id)} as {name!r}"
+            msg = f"cannot learn mood {_spellable(mood_id)} as {_spellable(name)}"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         return f"learn/{token}/{name}"
 

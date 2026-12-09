@@ -380,6 +380,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (Backlog L.5k.)
 ### Fixed
 
+- Six refusals no longer run the refused value's own `str` or `repr`. The
+  alarm arm mode of `alarm_arm_command`, the action word of `alarm_command`,
+  the mode of `jalousie_auto_command`, the learned mood name of
+  `LightControllerV2.command_learn`, the name of
+  `lightscene_scene_command_by_name` and the channel of
+  `SecuredDetails.credential` are now spelled through the shared
+  message-safe naming, so a value whose own `repr` raises is named by its
+  type and an integer too long to spell by its digit count, and each answers
+  its own `argument_out_of_range` instead of the value's own exception; a
+  name that is not text at all is refused for its type before anything calls
+  `strip()` on it.
+  (WP L.5p.)
 - A number refusal no longer blows up when the refused value's own `repr`
   raises. A builder whose refusal spells the argument through the shared
   number gates — the ventilation speed and interval of
