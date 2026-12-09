@@ -139,7 +139,12 @@ def test_importing_the_fake_adds_nothing_to_the_kit_import() -> None:
 
 
 def test_importing_the_fake_client_registers_no_pytest_plugin() -> None:
-    """§1.2: the kit's plugin arrives through the entry point, never through this import."""
+    """§1.2: importing the kit pulls in no pytest module at all.
+
+    The plugin reaches a run only where a consumer opts in by naming the
+    module (§7.1: ``pytest_plugins = ["aioloxone.testing.pytest_plugin"]``);
+    there is no ``pytest11`` entry point any more.
+    """
     report = _child(_PROGRAM_KIT, root=REPO_ROOT)
     assert not any(name.split(".")[0] == "pytest" for name in cast("list[str]", report["added"]))
     assert not any(name.startswith("pytest") for name in cast("list[str]", report["loaded"]))
