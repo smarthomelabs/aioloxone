@@ -198,10 +198,16 @@ _UUID_MAC_BLOCK: Final = re.compile(r"(?P<prefix>[0-9a-f]{4})(?P<mac>504f94[0-9a
 #: Any ``scheme://host`` form. A one-letter scheme counts and a scheme has no
 #: length limit: RFC 3986 §3.1 reads ``scheme = ALPHA *( ALPHA / DIGIT / "+" /
 #: "-" / "." )`` without one, so ``z://host`` and a 17-letter scheme are URLs
-#: and their host must not survive (WP-L.5l, WP-L.5n). Nothing anchors the
-#: scheme at its start: a URL glued behind a word character (``x_http://host``,
-#: ``1z://host``) still spells ``http://host`` inside it (WP-L.5n).
-_URL: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+#: and their host must not survive (WP-L.5l, WP-L.5n). The match is anchored
+#: at the start of a run of scheme characters and starts a ``_fake_url``
+#: replacement from the whole match, so a URL glued behind a word character
+#: (``x_http://host``, whose ``_`` ends the run) and a run that starts with
+#: non-letters (``1z://host``) are taken with their glue and their whole
+#: rewritten form registered (WP-L.5n). Anchoring is also the linear-time
+#: guard: inside one run only the first position is tried, so a long
+#: token-like string without ``://`` costs one scan, not one per character
+#: (review L.5n B2).
+_URL: Final = re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
 #: A protocol-relative reference ``//nasbox.home.lan/x``: an authority without a
 #: scheme. The host must start with a letter and carry a dot, so a lone ``//``
 #: comment, a slash pair glued into a word and a single-label ``//printer/jobs``
@@ -1695,11 +1701,16 @@ class Anonymiser:
         return self.scrub_text(value, version=_is_version_key(key) and self._trusted_version(value))
 
     def _rewrite_address(self, value: str) -> str:
-        """Rewrite a URL or host field: scrub what the patterns know, replace the rest whole."""
+        """Rewrite a URL or host field: keep only a settled whole form, replace the rest whole.
+
+        The scrubbed form is kept only when it is itself a pseudonym — an
+        already-settled value or a whole URL or scheme-less form the rewrite
+        just registered. A value the patterns only partly scrubbed is never
+        settled and written: the field goes to one host pseudonym instead,
+        as an unrecognised value always did (review L.5n B1).
+        """
         scrubbed = self.scrub_text(value)
-        if scrubbed != value:
-            return self._keep(scrubbed)  # the whole rewritten form is the replacement
-        if value in self._pseudonyms or not value:
+        if scrubbed in self._pseudonyms or not scrubbed:
             return scrubbed
         return self._fake_host(value)
 

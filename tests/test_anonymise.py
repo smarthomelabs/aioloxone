@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1650,3 +1651,26 @@ def test_p11b_numbers_that_cannot_be_a_coordinate_are_not_one(text: str) -> None
 
     assert anonymiser.scrub_text(text) == text
     anonymiser.self_check({"note": text})
+
+
+#: A 200 kB token-like run for the linear-time guard (review L.5n B2): the
+#: first is one unbroken run of scheme characters with no ``://`` anywhere (the
+#: shape ``_URL`` must not rescan from every position), the second base64
+#: alphabet with its ``/`` and ``=`` breaks. On the reviewed head, which had
+#: dropped the run-start anchor, 160 kB of the first shape took ~22 s.
+LONG_SCHEME_RUNS = [
+    ("Ab3+" * 50_000),
+    ("aB3d/9xQ+Lm2=" * 20_000)[:200_000],
+]
+
+
+@pytest.mark.parametrize("text", LONG_SCHEME_RUNS)
+def test_l5n2_scrubbing_a_long_token_like_run_stays_linear(text: str) -> None:
+    anonymiser = Anonymiser(1)
+
+    started = time.perf_counter()
+    out = anonymiser.scrub_text(text)
+    elapsed = time.perf_counter() - started
+
+    assert out == text  # a run without "://" holds no URL: nothing is scrubbed
+    assert elapsed < 1.0, f"scrubbing {len(text)} characters took {elapsed:.2f} s"
