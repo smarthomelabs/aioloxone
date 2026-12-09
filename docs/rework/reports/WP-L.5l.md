@@ -1,6 +1,6 @@
 # WP L.5l — the anonymiser and a URL-shaped host
 
-* Worktree `~/github/wt/L.5l/aioloxone`, branch `wp/L.5l-anonymise-scheme-host`, from `main` at
+* Worktree `wt/L.5l/aioloxone`, branch `wp/L.5l-anonymise-scheme-host`, from `main` at
   `6e59504`. `main..HEAD` was empty at the start, and `git status` was clean.
 * Branch head when this report was written: `30f1764` (`anonymise: scrub the host of a
   URL-shaped value of any scheme`); this report is the commit on top of it.

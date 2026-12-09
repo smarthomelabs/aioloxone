@@ -188,7 +188,7 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
-- `aioloxone record` no longer lets a host survive through a URL-shaped value.
+- `aioloxone record` scrubs the host of more URL-shaped values.
   A scheme of one letter now counts as a scheme (RFC 3986 §3.1), so
   `z://host` is scrubbed like `http://host`; the host taken off a URL is the
   host alone, never its port, query or brackets, and a trailing root dot does
