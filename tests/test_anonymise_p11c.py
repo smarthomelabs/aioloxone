@@ -779,6 +779,23 @@ def test_l5n2_documented_limits_stay_ordinary(text: str) -> None:
     anonymiser.self_check({"note": text})
 
 
+def test_l5n3_a_scheme_less_reference_keeps_its_user_as_a_documented_limit() -> None:
+    # Review L.5n minor 4, pinned as a documented limit (module docstring): in
+    # a scheme-less "//user:pw@host" reference the e-mail rule rewrites
+    # "pw@host" as an address, so the password and the host die and the user
+    # before the colon survives. Closing it fully would run the scheme-less
+    # rules before the e-mail rule and change every e-mail value.
+    anonymiser = Anonymiser(1)
+    value = "//user:pw@nas.synthetica.lan/x"
+
+    out = anonymiser.scrub_text(value)
+
+    assert re.fullmatch(r"//user:user-[0-9a-f]{6}@example\.invalid/x", out), out
+    anonymiser.self_check({"note": out})
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check({"note": value})
+
+
 def test_l5n_a_plain_url_keeps_its_scrubbed_shape() -> None:
     # A value v6 already scrubbed must still be a scrubbed URL of the same shape:
     # the relaxation of ``_URL`` adds matches, it takes none away (fuzzed over the

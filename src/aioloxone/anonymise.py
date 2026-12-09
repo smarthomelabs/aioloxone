@@ -100,7 +100,9 @@ Known limits (what the review of a recording must still look for):
   ``%253A%252F%252F``, a ``\\server`` without a share, a first host label of
   digits only (the ``://`` of ``1://host`` has that shape) and a bare host;
   a value nested in a JSON string inside a JSON string reads its escapes
-  doubled and stays;
+  doubled and stays, and in a scheme-less ``//user:pw@host`` the e-mail rule
+  rewrites the password with the host while the user name before the colon
+  survives (review L.5n minor 4);
 * the self-check scans for the shapes this module knows and the originals it
   saw; it cannot find what neither describes, and an original shorter than
   three characters — a one-letter host — is not searched for at all, because
