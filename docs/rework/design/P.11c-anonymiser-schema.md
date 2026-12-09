@@ -196,7 +196,7 @@ that is not a documented reading is a hit.
 * Recordings keep less: undocumented state names become `Key <hash>`, undocumented
   sections are gone, undocumented states read `0`. The parsed model keeps every control,
   room and category; a control of an undocumented type keeps its uuid but no state names.
-* Recordings say anonymiser version `4`.
+* Recordings say the current `aioloxone.anonymise.ANONYMISER_VERSION` (`6` since WP-L.5l).
 * Residual: a documented reading's value-table number is kept whatever it is (the spec
   documents no range per state); a documented free-text-shaped state that the spec does not
   name as free text keeps a measurement-shaped text.
