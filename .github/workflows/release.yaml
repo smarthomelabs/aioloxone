@@ -19,71 +19,40 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # quality: the checks a release may not skip. Finding L-17: publishing used to
-  # depend on nothing but a build. These are ci.yaml's test, coverage and
-  # provenance gates re-run on the exact commit the tag points at; the release
-  # must not trust that another workflow happened to run on it. (R.4 should make
-  # ci.yaml reusable and delete this duplication - owner decision, WP-F.5
-  # report.) Third-party actions here are pinned by full commit SHA because this
-  # workflow runs unreviewed code on a tag: the tag is in the comment.
+  # ci: publish waits for the whole CI workflow on the exact commit this
+  # release publishes. Finding P.9c blocker 1: publishing used to depend on a
+  # hand-copied `quality` job plus a build, so a red CI run for the same
+  # commit - including the job that runs the extracted sdist - never held the
+  # release back (owner patch 14 duplicated three of CI's checks here; the
+  # duplication explained the graph but did not close that requirement).
+  # ci.yaml is callable now (patch 62 adds `on: workflow_call`), so this job
+  # depends on CI itself instead of on a copy of parts of it. A called
+  # workflow gets no more GITHUB_TOKEN permissions than this job grants it,
+  # so the grant CI needs is spelled out here: `contents: read` is what
+  # ci.yaml declares and all its jobs need, and none reads a secret.
+  # The `quality` job this replaces (pytest, coverage and provenance on the
+  # 3.13 floor, actions pinned by full commit SHA) is deleted, not kept
+  # beside the call: its checks are a strict subset of CI's `test` and
+  # `provenance` jobs, which now run for the same commit and hold publish
+  # anyway - the `test` matrix even covers 3.14 and macOS, which `quality`
+  # never ran - while its `provenance-reports` artefact would collide with
+  # the identically named upload from CI's provenance job inside this run
+  # (upload-artifact fails on the second upload of a name). Its SHA-pinning
+  # is moot once the release path depends on CI's ref-pinned actions either
+  # way. The note owner patch 14 left here said R.4 should make ci.yaml
+  # reusable and delete this duplication; the P.9 review asked for the
+  # dependency, and this is it. The other jobs keep full-commit-SHA pins
+  # because this workflow runs unreviewed code on a tag: the tag is in the
+  # comment.
   # ---------------------------------------------------------------------------
-  quality:
-    name: tests, coverage and provenance on the release commit
-    runs-on: ubuntu-latest
-    env:
-      # the same values ci.yaml's provenance job uses
-      AILOXONE_REFERENCE_URL: https://github.com/JoDehli/PyLoxone.git
-      AILOXONE_REFERENCE_COMMIT: d266d8e   # the fork commit the port is based on (legacy/README.md)
-      AILOXONE_REFERENCE_BRANCH: master
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0            # the imported history under legacy/ is a corpus
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
-        with:
-          python-version: "3.13"    # the supported floor, the supported release check
-      - run: uv sync --group dev
-      - name: pytest (coverage.json comes from the pyproject addopts)
-        run: uv run --no-sync pytest
-      - name: Coverage gate (every module above 95 %)
-        run: uv run --no-sync python scripts/check_coverage.py
-      - name: Fetch the reference corpus
-        id: corpus
-        run: |
-          set -euo pipefail
-          repo="${RUNNER_TEMP}/reference/PyLoxone"
-          git clone --filter=blob:none --no-checkout --quiet "$AILOXONE_REFERENCE_URL" "$repo"
-          git -C "$repo" fetch --no-tags --quiet origin \
-            "+refs/heads/${AILOXONE_REFERENCE_BRANCH}:refs/remotes/origin/${AILOXONE_REFERENCE_BRANCH}"
-          current="$(git -C "$repo" rev-parse "origin/${AILOXONE_REFERENCE_BRANCH}")"
-          refs="reference-current=${repo}@${current}:custom_components/loxone"
-          if git -C "$repo" rev-parse --verify "${AILOXONE_REFERENCE_COMMIT}^{commit}" >/dev/null 2>&1; then
-            refs="${refs} reference=${repo}@${AILOXONE_REFERENCE_COMMIT}:custom_components/loxone"
-          else
-            echo "::warning::${AILOXONE_REFERENCE_COMMIT} is not reachable from ${AILOXONE_REFERENCE_URL}; only upstream main is compared"
-          fi
-          echo "PROVENANCE_REFS=${refs}" >>"$GITHUB_ENV"
-      - name: Corpus resolved
-        run: |
-          set -euo pipefail
-          if [ -z "${PROVENANCE_REFS:-}" ]; then
-            echo "::error::no reference corpus resolved: the provenance gate would scan nothing (finding L-7)"
-            exit 1
-          fi
-          echo "corpus refs: ${PROVENANCE_REFS}"
-      - name: Provenance gate (report-only)
-        env:
-          PROVENANCE_JSON_DIR: provenance
-        run: uv run --no-sync scripts/provenance/run_gate.sh
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v5.0.0
-        if: always()
-        with:
-          name: provenance-reports
-          path: provenance/
-          if-no-files-found: warn
+  ci:
+    name: CI on the release commit
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read    # the ceiling for the called workflow (patch 62)
 
   build:
-    needs: quality
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -110,14 +79,23 @@ jobs:
           path: dist/
 
   publish:
-    needs: [quality, build]
+    needs: [ci, build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/project/aioloxone/
     permissions:
+      contents: read    # the checkout below; a job-level permissions block
+                        # replaces the workflow-level one, so the grant has
+                        # to be repeated here (P.9c review, major 1)
       id-token: write   # trusted publishing and attestations; nothing else
     steps:
+      # A runner starts with an empty workspace, and the content gate below is
+      # a script in this repository: without a checkout here the gate cannot
+      # run and no tag can publish (P.9b review, item 1; the gap came in with
+      # owner patch 14, which added the gate step but no checkout). Pinned by
+      # commit SHA like every other action in this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5.0.0
         with:
           name: dist

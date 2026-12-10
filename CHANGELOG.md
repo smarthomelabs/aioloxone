@@ -8,7 +8,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
-### Breaking changes (0.2.0)
+## 0.2.0 - 2026-12-10
+
+### Breaking changes
 
 - `session.structure` and `Snapshot.structure` are now
   `aioloxone.structure.Structure`, the structure layer's model. The two-member
@@ -32,7 +34,7 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   renames that fixture with it; `run_harness(client_session=…)` keeps its
   keyword.
 
-### Added (0.2.0)
+### Added
 
 - `aioloxone.testing.FakeClient` is a session a consumer's tests can put in
   place of the one the integration builds, so they never dial a device: an
@@ -116,99 +118,212 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   and runs that suite, and the release workflow runs the same content gate on
   the artefacts it is about to publish.
 
-### Security
+- `aioloxone.redaction` answers the default-deny questions in public:
+  `has_registered_owner`, `has_allow_list`, `is_allowed_field` and
+  `is_never_shown_field` (whether a record field is always marked).
+  `is_raw_block` stays exported next to them.
 
-- `aioloxone record` no longer gives away where the house is. The sunrise and
-  sunset times in a recording, read beside its date, place a house to a few
-  tens of kilometres; they, the Miniserver's local clock and any other
-  sunrise, sunset, dawn, dusk, sun-position or time-zone state now read `0`
-  (a pseudonym in the text table), and the anonymiser's self-check refuses an
-  entry where one survived. The recording `tests/corpus/house-2026-11-11`,
-  made before this fix, carries those two values and is inside the 0.1.0
-  sdist on PyPI; an owner patch leaves it out of future sdists, and it is
-  retired with 0.1.1 (see below).
-- The anonymiser is now default-deny in the whole structure file, not only in
-  `msInfo`. A key, text or number it does not know as part of the Loxone
-  structure format is replaced (a pseudonym, or `0` for a number) instead of
-  passing through, so a name typed into a free-text field, a host name, a
-  token, a `user=`/`pass=` pair, a street address or a phone number stored as
-  a number no longer reaches a recording. A control's `details` block (where a
-  camera keeps its user and password) is dropped by the anonymiser itself.
-  Known room, category and control names are now found in any case and from
-  two characters on. Recordings made with the new rules say
-  `"redaction": {"tool": "aioloxone.anonymise", "version": "3"}`; the
-  anonymised structure keeps fewer fields than before.
-- A number in the structure is kept only where the record that holds it
-  uses that key for a protocol number (a room's or control's rating, a
-  control's restriction bits, a category's colour, the id of a weather
-  field, timer or mode, a statistic's frequency). Every number of `caller`,
-  `mailer`, `mediaServer` and of a section the anonymiser does not know now
-  reads `0`, so a phone number or a coordinate stored under a key called
-  `id`, `color` or `frequency` no longer reaches a recording. (The first
-  version of this entry claimed that already; it was not true for those
-  key names.)
-- A recording no longer keeps text that looks like a coordinate
-  (`51.0543`, `51,0543`, `51.05, 3.72`): it is replaced wherever it is
-  written, and the self-check refuses it. Ordinary measurements (`21.5 °C`,
-  `1013 hPa`) and clock times are kept, and so is the weather forecast.
-- Location states are found in more spellings: `sun_rise`, `dayLength`,
-  `solarNoon`, `localTime`, `gmtOffset`, `lat`/`lon` and the German and
-  Dutch words for sunrise, sunset and dusk now read `0` as well.
-- A state name or sub-control key that holds one of your room, category or
-  control names is replaced; an icon, a control or category type and a
-  weather label are kept only in their documented forms (a surname or a
-  token in those places is replaced, and so is a control type the library
-  does not know or a category type outside the four documented ones).
-- The anonymiser now works from a schema of the structure file instead of
-  rules about key names. Three review rounds showed the old rules leaking:
-  a phone number survived under `frequency` in a room or a nested object,
-  a private word survived as a state name once it was used twice, and an
-  icon field kept any lower-case word. Now a key the structure spec does
-  not describe at that place is removed together with its value, at any
-  depth (unknown sections, `caller`, `mailer`, `mediaServer`, `times`,
-  `modes`, `autopilot`, `roomGroups` included); a number is kept only in
-  its documented range (a rating 0 to 10, restriction bits 0 to 63, a
-  statistic frequency 0 to 12, …); a state name is kept only when the
-  controls spec documents it for that control's type, even if the type
-  occurs once; and an icon only as a custom `Icons/<uuid>.png`. The
-  self-check validates the written structure against the same schema.
-  Value-table numbers and text-table texts of states the spec does not
-  document now read `0` or a pseudonym. Recordings made with these rules
-  say anonymiser version `4`; they keep fewer fields and state names than
-  before, while every control, room and category whose id is schema-valid
-  stays.
-- Coordinates are found in more spellings, the same way when anonymising
-  and when checking: with leading zeros (`0013,1275`), with a degree sign or
-  minutes (`51°3'15"N`), and as a pair even when one half is round
-  (`53.26; 0.00`, `53,26; 13,12`). A reading with an explicit unit such as
-  `21.5432 °C` is a measurement again and is kept (the previous version
-  replaced it).
-- `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
-  `zomertijdOffset` and similar state names count as location states, in
-  the value table and the text table.
-- Recordings of real hardware are no longer part of this project. The
-  test corpus is synthetic only; the real-house recording
-  `tests/corpus/house-2026-11-11` is retired with 0.1.1, and a hand-built
-  entry of the same shape replaces it in the tests. `aioloxone record` stays,
-  as a best-effort local tool for someone who wants to share a recording of
-  their own Miniserver: review its output with
-  `scripts/record-checklist.md` and never commit it. Its documentation now
-  lists what the anonymiser does not catch.
-- Last hardening round of the anonymiser (recordings say version `5`). A
-  state name is kept only when a state table of the controls spec lists it,
-  so a command word (`on`) or a detail field (`maxLength`) no longer keeps
-  its values; a state bound as a list, a credential state and a free-text
-  state never keep their values, whatever other name shares their uuid, and
-  a section the anonymiser removes can no longer change a kept value. A
-  degree written with decimals (`51.00°`) is a coordinate; a reading with a
-  unit (`21.5432 W`) is kept. A format keeps only one bounded conversion, so
-  it cannot carry a long digit run. An IPv4-shaped `swVersion` is kept only
-  when it is the firmware the Miniserver reported. A text reply the
-  Miniserver sends as a binary message is dropped like any other text reply.
-  The self-check now applies exactly the rewrite's rules. A huge integer no
-  longer aborts a recording, and empty location text no longer counts as a
-  leak. An unknown control type string reaches the debug log only when it
-  is shaped like a type name.
+- Clearing a text value can be built and sent. An empty action is a
+  sendable segment — it is how a cleared text input travels — so
+  `Command(uuid=…, action="")` is legal, `TextInput.text_input_command("")`
+  builds it, and the JSON Schema mirror accepts it while `None`, `False` and
+  `0` are refused at construction with `LoxoneArgumentError` instead of
+  failing later inside the command builder with a `TypeError`. The refusal
+  names only the type of the rejected action, never its contents, so a
+  mapping or bytes carrying a code or token cannot reach a log through it. Whether
+  **firmware** clears the input on the trailing-slash route is *not*
+  established: it is inferred and stays open as live check **LC-A.9-9**,
+  whose pass line is a confirmed empty `text` value (WP-P.11).
+- A command argument that is not a real number refuses instead of doing
+  something surprising, in the builders that go through the two shared
+  gates. `_shared.number_argument` serves the continuous scales (dimmer,
+  light-controller and shading positions, colour pickers, colour
+  temperature, media and tts volumes, Slider and ValueSelector values,
+  Daytimer default values and every temperature formatter of the climate
+  family, including the Economy offsets): `nan`, both infinities, a boolean
+  and a non-number raise `LoxoneArgumentError`, and a valid number clamps
+  into the documented domain. `_shared.whole_number_argument` serves the
+  durations and counted ids: `setTimer`, `starttimer`, `startpause`,
+  `setoverride`, `startOverride/`, the security spans and service-mode
+  spans are **whole seconds** and refuse a fraction rather than rounding one
+  (their documented floor still clamps a negative one), and
+  `playZoneFav/{id}` takes a non-negative whole id and refuses a negative
+  id, a fraction, a boolean, `nan` and both infinities (0 is accepted: the
+  protocol leaves the starting id unspecified). An
+  absolute-time slot (`override/…/{until}`, `startmodetimer`,
+  `startVentilationTimer`, `startEmergencyTimer`) is kept as the exact
+  integer it was given — a stamp past 2^53 no longer loses its low bit —
+  with `0` and `-1` the only non-positive values it accepts, and the
+  low-level `getjwt` permission is read the same way. An integer argument
+  in an integer slot is written to the wire from its own digits, up to the
+  interpreter's integer-string limit (4,300 digits by default); a longer one
+  is refused with `LoxoneArgumentError` instead of a bare `ValueError`. Not every builder
+  uses these gates, and these keep their own policy: the enumeration slots
+  (mode, service-mode, temperature and profile ids, the AC mode, fan and
+  airflow slots) read through `as_whole_number`, which refuses a fraction,
+  `nan`, an infinity, a boolean and junk text but accepts numeric text and
+  is not exact past 2^53; the ventilation speed and intensity read through
+  `as_number` with a local 0–100 clamp and round a fractional percentage;
+  `volume_step_command` ignores its `volume_modes` argument by design (the
+  step words do not depend on the mask today); and `accepts_absolute_volume`
+  reads its mask with a lenient fallback (an unreadable mask counts as 0),
+  because it answers a question about device metadata, not a command
+  argument. Breaking: `step_temperature_command(0)` raises where it
+  returned `""` — with the empty action sendable, the empty string is no
+  longer a safe "no command" marker — and a fractional duration, which used
+  to reach the wire, now raises.
+- `AcControl.command_set_override` keeps every digit of a whole duration:
+  `2**53 + 1` was sent as `9007199254740992`, and `10**400` was refused
+  although `startpause` accepted it.
+- Setting a target in the Economy window with an extreme but finite value
+  (`-1e308`, `1e308`) raises `LoxoneArgumentError` instead of a bare
+  `OverflowError`.
+- A ventilation timer profile whose `interval` is not whole seconds (a
+  fraction, an infinity, NaN, a boolean, non-integral text such as
+  `"1e-400"`, or no interval at all) is no longer read as 0:
+  `VentilationPreset.interval_seconds` is `None`, and `command_preset`
+  refuses it instead of building a zero-duration `setTimer/0/…` action.
+  Whole numeric text (`"90"`) is still read, exactly. A whole interval past 2^53 keeps its exact value. Breaking for
+  type checkers: `interval_seconds` is now `int | None`.
+- `IntercomV2.answers` finally answers. It read the structure file's
+  name-to-uuid map, so it always returned `()`; it is now a static decoder
+  of one live delivery, `IntercomV2.answers(value)`, and the new
+  `IntercomV2.answers_state_uuid` names the state to subscribe to
+  (breaking; the property never worked). What a subscriber callback
+  receives is a `StateValue`: `answers` accepts that delivery as it stands
+  (it decodes its `value`), and `answers(state.value)` decodes the same.
+  Narrow `answers_state_uuid` (it is `None` when the block has no such
+  state) and use the decoded tuple inside a callback that returns `None`;
+  the docstring shows the pattern, and a test type-checks and runs it.
+  Which payload shapes a real project sends is open live check
+  **LC-A.10-6**.
+- Discovery no longer blocks or trusts strangers. `discover()` runs on the
+  event loop instead of a worker thread, a cancelled search releases UDP
+  7071 immediately, and a reply counts only when it claims the very address
+  it arrived from — the reply text is unauthenticated and forgeable by
+  anyone on the network. The default reply socket is now the IPv4 wildcard
+  on UDP 7071: it used to be resolved from a blank host, which answered a
+  loopback address, so a search started without `bind=` never heard a
+  Miniserver answering at the host's own address. Breaking for users of the
+  test seams: `discover(socket_factory=…, monotonic=…)` is gone; `target=`
+  and `bind=` (used loopback-only by the tests) replace them.
+
+- Eight small review defects in the rebuilt model layer are fixed, each with a
+  test that failed without the fix.  `Climate` temperature readings now use
+  the structure file's own unit rule instead of a private copy that could
+  drift; a `Dimmer` position command is bounded by the block's own min and
+  max instead of an invented 0–100 ceiling, so a block that counts to 255
+  can be driven to its true end; a structure file nested too deep for
+  Python is refused as a typed `LoxoneUnsupportedError` instead of crashing
+  with `RecursionError`, and a non-text key in `controls` is skipped with a
+  debug log (SR-1.4) where an `AttributeError` was possible; name-and-category kind guessing for digital inputs now
+  requires a whole word (a trailing plural is allowed), so a short table
+  word buried inside a longer one no longer decides the kind; light-scene
+  index keys that differ only in spelling ("1.0", " 1") no longer produce
+  duplicate entries; the display renderer keeps `%%` escapes and degree
+  signs in the text a value carries instead of re-expanding them, so
+  `100%%` renders as written and literal format text — an escaped NUL
+  included — survives the slot substitution; `motion()` on a Jalousie, Gate
+  or Window now answers the new `MotionDirection.UNKNOWN` when the travel
+  flags carry no direction rather than claiming the cover stands still (a
+  false flag beside an unreadable peer is no direction either); and the
+  command line dials port 443 when given `--tls` without `--port` and stops
+  quietly when its output pipe closes (`aioloxone raw | head` exits instead
+  of listening forever, also when the stream goes quiet after its last
+  line, and a caller's `run(out=...)` stream keeps its descriptor).
+
+### Changed
+
+- Importing `aioloxone.anonymise` no longer loads the test kit. The six
+  server-side frame encoders it uses (`encode_header`, the four table
+  encoders and `uuid_to_bytes_le`) moved to `aioloxone.protocol.encoding`, so
+  the anonymiser no longer pulls in the fake Miniserver, its corpus loader
+  and its synthetic device. `aioloxone.testing.encoding` still exposes the
+  same six names with the same signatures and behaviour; only the
+  recommended import path changed. `import aioloxone.testing as kit` still
+  binds `kit.encoding` (`kit.encoding.encode_header` keeps working), and
+  every name the package exposed before the move is still there.
+- `Anonymiser` takes an optional `firmware` (the version text the probe
+  reported), and `Anonymiser.self_check` an optional `structure=` (the
+  structure output, always validated from its root). Both are keyword-only
+  additions; existing calls keep working.
+- Callbacks are delivered from a queue after the connection has applied
+  each value, so inside a callback `state`, `snapshot()` and `structure` may
+  already show a newer value than the event being delivered, never an older
+  one. A `StructureChanged` callback sees the announced structure or a later
+  one. `connect()`, `start_updates()` and `close()` still return only after
+  their own events were delivered; a test that pushes a value and reads its
+  subscriber's output must yield to the event loop first. Delivery logs one
+  warning when 10,000 events wait for a slow callback.
+- The test suite is about a minute and a half faster. The R.3 gate worlds, the
+  provenance fingerprint corpus and the interface stub snapshot are built once
+  per session instead of once per test, and the patch-path plugin tests drive
+  one long-lived node process instead of one per patch. No assertion moved and
+  no test was lost; the one proof that needs twenty real dispatches is marked
+  `slow` and still runs in CI's macOS jobs.
+- What the library says about the protocol got checked against the
+  documentation and corrected. `Fault` members now state the close situation
+  they actually mean (4003 is a user blocked after failed logins, not a
+  blocked device; the `LL_CODE_*` faults expire at the next token or
+  `route=` command, not at any command), the alarm, ventilation, NFC, smoke,
+  meter, weather and lighting members carry the document section each claim
+  rests on, and claims with no evidence were deleted rather than softened. A
+  kit built on the library (Home Assistant, loxone-mcp) reads these
+  docstrings; they now say what the device does.
+- Internals were tidied where the provenance gate still matched the old
+  reference project; behaviour and the public API are unchanged. The
+  value readers (number, flag, text) shared by every control family live in
+  one small module, `aioloxone._reading`; enum tables, dispatch tables and
+  test fixtures went back to the plain literal form when the cleverer one
+  only moved tokens around; and the similarity gate now flags no file and
+  excuses no window over `src/` and `tests/` (small matches in seven files
+  stay visible under the threshold on purpose) with an allow-list that masks
+  nothing but eight protocol facts, this repository's own import headers, and
+  the two language idioms the owner allowed (see
+  `docs/provenance/proposed-patches/P.1b-allowlist.md`).
+- The README's Credits section became Acknowledgements: the library is
+  described as an independent implementation written from Loxone's published
+  documentation, with the rebuild recorded in
+  [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+- A reply route is now read the same way by every part of the library
+  (L.7, review items m7 and 2). `commands.command_word_of_control` and
+  `ll.command_word_of_control` were two implementations of the one §7.4
+  extraction that disagreed on empty routes, and the §7.4a correlation key
+  kept a third parse that treated separators differently: a route like
+  `/dev/sps/version` extracted the word `version` but keyed on the empty
+  string, and the transport would match such a reply against nothing. There
+  is now one segment reading in `aioloxone.protocol.ll` (`command_route`),
+  used by both word extractions and by the key, and it keeps command
+  arguments at their wire positions: an echo with an empty `io` uuid slot
+  (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
+  an outstanding command (L.7c, review findings 1 and 3), and so is an `ios`
+  echo with an empty uuid slot (`dev/sps/ios/<hash>//<uuid>`): the uuid-shape
+  scan behind the documented slot no longer selects the uuid of a later slot
+  (L.7d, review finding 6). A route shorter than three non-empty segments
+  whose first segment is `jdev` — `jdev`, `JdEv/sys`,
+  `salt/example/jdev/sys` — reads the word `dev`, as the auth spec's step-2
+  normalization applies before its length rule, instead of `jdev` (L.7d,
+  review finding 3). A route of nothing
+  but separators stays the `unroutable-control` refusal.
+- The fake Miniserver mints its RSA key pair at most once per seed instead
+  of once per instance, and mints it on `start()` on a worker thread instead
+  of in the constructor on the event loop (L.7, review items m28 and 1).
+  Building one costs 50-200 ms of CPU, and a test session that starts many
+  fakes on a handful of seeds paid for one key per fake, on the loop.
+  "At most once per seed" is bounded: a session using more than 32 distinct
+  seeds can evict and remint one, and two fakes started at the same instant
+  on one cold seed may each mint (the same pair, one of them kept). An
+  unseeded fake still mints fresh values every time. A key read that
+  overlaps a cold `start()` now waits for the one pair the start installs
+  instead of minting a second pair the worker would replace, and an
+  application served straight from `build_app()` prepares the pair off the
+  loop during `AppRunner.setup()` before it can serve (L.7c, review
+  finding 2).
+- Seeded fakes draw their salts and tokens from an earlier position of the
+  seeded stream than 0.1.0 did, because key generation no longer consumes
+  the instance's own stream. The key pair of a cold seed is unchanged and
+  every value stays a pure function of the seed, but absolute minted values
+  differ from 0.1.0; compare runs within one version, not across it.
 
 ### Fixed
 
@@ -409,7 +524,6 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   answers no id instead of a bare `OverflowError` for an integer beyond the
   float range.
   (Backlog L.5k.)
-### Fixed
 
 - Six refusals no longer run the refused value's own `str` or `repr`. The
   alarm arm mode of `alarm_arm_command`, the action word of `alarm_command`,
@@ -548,217 +662,6 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   operating-mode names) and the raw media-server section. Exact `str` and
   `int` keys are unchanged.
 
-### Changed
-
-- Importing `aioloxone.anonymise` no longer loads the test kit. The six
-  server-side frame encoders it uses (`encode_header`, the four table
-  encoders and `uuid_to_bytes_le`) moved to `aioloxone.protocol.encoding`, so
-  the anonymiser no longer pulls in the fake Miniserver, its corpus loader
-  and its synthetic device. `aioloxone.testing.encoding` still exposes the
-  same six names with the same signatures and behaviour; only the
-  recommended import path changed. `import aioloxone.testing as kit` still
-  binds `kit.encoding` (`kit.encoding.encode_header` keeps working), and
-  every name the package exposed before the move is still there.
-- `Anonymiser` takes an optional `firmware` (the version text the probe
-  reported), and `Anonymiser.self_check` an optional `structure=` (the
-  structure output, always validated from its root). Both are keyword-only
-  additions; existing calls keep working.
-- Callbacks are delivered from a queue after the connection has applied
-  each value, so inside a callback `state`, `snapshot()` and `structure` may
-  already show a newer value than the event being delivered, never an older
-  one. A `StructureChanged` callback sees the announced structure or a later
-  one. `connect()`, `start_updates()` and `close()` still return only after
-  their own events were delivered; a test that pushes a value and reads its
-  subscriber's output must yield to the event loop first. Delivery logs one
-  warning when 10,000 events wait for a slow callback.
-- The test suite is about a minute and a half faster. The R.3 gate worlds, the
-  provenance fingerprint corpus and the interface stub snapshot are built once
-  per session instead of once per test, and the patch-path plugin tests drive
-  one long-lived node process instead of one per patch. No assertion moved and
-  no test was lost; the one proof that needs twenty real dispatches is marked
-  `slow` and still runs in CI's macOS jobs.
-- What the library says about the protocol got checked against the
-  documentation and corrected. `Fault` members now state the close situation
-  they actually mean (4003 is a user blocked after failed logins, not a
-  blocked device; the `LL_CODE_*` faults expire at the next token or
-  `route=` command, not at any command), the alarm, ventilation, NFC, smoke,
-  meter, weather and lighting members carry the document section each claim
-  rests on, and claims with no evidence were deleted rather than softened. A
-  kit built on the library (Home Assistant, loxone-mcp) reads these
-  docstrings; they now say what the device does.
-- Internals were tidied where the provenance gate still matched the old
-  reference project; behaviour and the public API are unchanged. The
-  value readers (number, flag, text) shared by every control family live in
-  one small module, `aioloxone._reading`; enum tables, dispatch tables and
-  test fixtures went back to the plain literal form when the cleverer one
-  only moved tokens around; and the similarity gate now flags no file and
-  excuses no window over `src/` and `tests/` (small matches in seven files
-  stay visible under the threshold on purpose) with an allow-list that masks
-  nothing but eight protocol facts, this repository's own import headers, and
-  the two language idioms the owner allowed (see
-  `docs/provenance/proposed-patches/P.1b-allowlist.md`).
-- The README's Credits section became Acknowledgements: the library is
-  described as an independent implementation written from Loxone's published
-  documentation, with the rebuild recorded in
-  [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
-- A reply route is now read the same way by every part of the library
-  (L.7, review items m7 and 2). `commands.command_word_of_control` and
-  `ll.command_word_of_control` were two implementations of the one §7.4
-  extraction that disagreed on empty routes, and the §7.4a correlation key
-  kept a third parse that treated separators differently: a route like
-  `/dev/sps/version` extracted the word `version` but keyed on the empty
-  string, and the transport would match such a reply against nothing. There
-  is now one segment reading in `aioloxone.protocol.ll` (`command_route`),
-  used by both word extractions and by the key, and it keeps command
-  arguments at their wire positions: an echo with an empty `io` uuid slot
-  (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
-  an outstanding command (L.7c, review findings 1 and 3), and so is an `ios`
-  echo with an empty uuid slot (`dev/sps/ios/<hash>//<uuid>`): the uuid-shape
-  scan behind the documented slot no longer selects the uuid of a later slot
-  (L.7d, review finding 6). A route shorter than three non-empty segments
-  whose first segment is `jdev` — `jdev`, `JdEv/sys`,
-  `salt/example/jdev/sys` — reads the word `dev`, as the auth spec's step-2
-  normalization applies before its length rule, instead of `jdev` (L.7d,
-  review finding 3). A route of nothing
-  but separators stays the `unroutable-control` refusal.
-- The fake Miniserver mints its RSA key pair at most once per seed instead
-  of once per instance, and mints it on `start()` on a worker thread instead
-  of in the constructor on the event loop (L.7, review items m28 and 1).
-  Building one costs 50-200 ms of CPU, and a test session that starts many
-  fakes on a handful of seeds paid for one key per fake, on the loop.
-  "At most once per seed" is bounded: a session using more than 32 distinct
-  seeds can evict and remint one, and two fakes started at the same instant
-  on one cold seed may each mint (the same pair, one of them kept). An
-  unseeded fake still mints fresh values every time. A key read that
-  overlaps a cold `start()` now waits for the one pair the start installs
-  instead of minting a second pair the worker would replace, and an
-  application served straight from `build_app()` prepares the pair off the
-  loop during `AppRunner.setup()` before it can serve (L.7c, review
-  finding 2).
-- Seeded fakes draw their salts and tokens from an earlier position of the
-  seeded stream than 0.1.0 did, because key generation no longer consumes
-  the instance's own stream. The key pair of a cold seed is unchanged and
-  every value stays a pure function of the seed, but absolute minted values
-  differ from 0.1.0; compare runs within one version, not across it.
-
-### Added
-
-- `aioloxone.redaction` answers the default-deny questions in public:
-  `has_registered_owner`, `has_allow_list`, `is_allowed_field` and
-  `is_never_shown_field` (whether a record field is always marked).
-  `is_raw_block` stays exported next to them.
-
-- Clearing a text value can be built and sent. An empty action is a
-  sendable segment — it is how a cleared text input travels — so
-  `Command(uuid=…, action="")` is legal, `TextInput.text_input_command("")`
-  builds it, and the JSON Schema mirror accepts it while `None`, `False` and
-  `0` are refused at construction with `LoxoneArgumentError` instead of
-  failing later inside the command builder with a `TypeError`. The refusal
-  names only the type of the rejected action, never its contents, so a
-  mapping or bytes carrying a code or token cannot reach a log through it. Whether
-  **firmware** clears the input on the trailing-slash route is *not*
-  established: it is inferred and stays open as live check **LC-A.9-9**,
-  whose pass line is a confirmed empty `text` value (WP-P.11).
-- A command argument that is not a real number refuses instead of doing
-  something surprising, in the builders that go through the two shared
-  gates. `_shared.number_argument` serves the continuous scales (dimmer,
-  light-controller and shading positions, colour pickers, colour
-  temperature, media and tts volumes, Slider and ValueSelector values,
-  Daytimer default values and every temperature formatter of the climate
-  family, including the Economy offsets): `nan`, both infinities, a boolean
-  and a non-number raise `LoxoneArgumentError`, and a valid number clamps
-  into the documented domain. `_shared.whole_number_argument` serves the
-  durations and counted ids: `setTimer`, `starttimer`, `startpause`,
-  `setoverride`, `startOverride/`, the security spans and service-mode
-  spans are **whole seconds** and refuse a fraction rather than rounding one
-  (their documented floor still clamps a negative one), and
-  `playZoneFav/{id}` takes a non-negative whole id and refuses a negative
-  id, a fraction, a boolean, `nan` and both infinities (0 is accepted: the
-  protocol leaves the starting id unspecified). An
-  absolute-time slot (`override/…/{until}`, `startmodetimer`,
-  `startVentilationTimer`, `startEmergencyTimer`) is kept as the exact
-  integer it was given — a stamp past 2^53 no longer loses its low bit —
-  with `0` and `-1` the only non-positive values it accepts, and the
-  low-level `getjwt` permission is read the same way. An integer argument
-  in an integer slot is written to the wire from its own digits, up to the
-  interpreter's integer-string limit (4,300 digits by default); a longer one
-  is refused with `LoxoneArgumentError` instead of a bare `ValueError`. Not every builder
-  uses these gates, and these keep their own policy: the enumeration slots
-  (mode, service-mode, temperature and profile ids, the AC mode, fan and
-  airflow slots) read through `as_whole_number`, which refuses a fraction,
-  `nan`, an infinity, a boolean and junk text but accepts numeric text and
-  is not exact past 2^53; the ventilation speed and intensity read through
-  `as_number` with a local 0–100 clamp and round a fractional percentage;
-  `volume_step_command` ignores its `volume_modes` argument by design (the
-  step words do not depend on the mask today); and `accepts_absolute_volume`
-  reads its mask with a lenient fallback (an unreadable mask counts as 0),
-  because it answers a question about device metadata, not a command
-  argument. Breaking: `step_temperature_command(0)` raises where it
-  returned `""` — with the empty action sendable, the empty string is no
-  longer a safe "no command" marker — and a fractional duration, which used
-  to reach the wire, now raises.
-- `AcControl.command_set_override` keeps every digit of a whole duration:
-  `2**53 + 1` was sent as `9007199254740992`, and `10**400` was refused
-  although `startpause` accepted it.
-- Setting a target in the Economy window with an extreme but finite value
-  (`-1e308`, `1e308`) raises `LoxoneArgumentError` instead of a bare
-  `OverflowError`.
-- A ventilation timer profile whose `interval` is not whole seconds (a
-  fraction, an infinity, NaN, a boolean, non-integral text such as
-  `"1e-400"`, or no interval at all) is no longer read as 0:
-  `VentilationPreset.interval_seconds` is `None`, and `command_preset`
-  refuses it instead of building a zero-duration `setTimer/0/…` action.
-  Whole numeric text (`"90"`) is still read, exactly. A whole interval past 2^53 keeps its exact value. Breaking for
-  type checkers: `interval_seconds` is now `int | None`.
-- `IntercomV2.answers` finally answers. It read the structure file's
-  name-to-uuid map, so it always returned `()`; it is now a static decoder
-  of one live delivery, `IntercomV2.answers(value)`, and the new
-  `IntercomV2.answers_state_uuid` names the state to subscribe to
-  (breaking; the property never worked). What a subscriber callback
-  receives is a `StateValue`: `answers` accepts that delivery as it stands
-  (it decodes its `value`), and `answers(state.value)` decodes the same.
-  Narrow `answers_state_uuid` (it is `None` when the block has no such
-  state) and use the decoded tuple inside a callback that returns `None`;
-  the docstring shows the pattern, and a test type-checks and runs it.
-  Which payload shapes a real project sends is open live check
-  **LC-A.10-6**.
-- Discovery no longer blocks or trusts strangers. `discover()` runs on the
-  event loop instead of a worker thread, a cancelled search releases UDP
-  7071 immediately, and a reply counts only when it claims the very address
-  it arrived from — the reply text is unauthenticated and forgeable by
-  anyone on the network. The default reply socket is now the IPv4 wildcard
-  on UDP 7071: it used to be resolved from a blank host, which answered a
-  loopback address, so a search started without `bind=` never heard a
-  Miniserver answering at the host's own address. Breaking for users of the
-  test seams: `discover(socket_factory=…, monotonic=…)` is gone; `target=`
-  and `bind=` (used loopback-only by the tests) replace them.
-
-- Eight small review defects in the rebuilt model layer are fixed, each with a
-  test that failed without the fix.  `Climate` temperature readings now use
-  the structure file's own unit rule instead of a private copy that could
-  drift; a `Dimmer` position command is bounded by the block's own min and
-  max instead of an invented 0–100 ceiling, so a block that counts to 255
-  can be driven to its true end; a structure file nested too deep for
-  Python is refused as a typed `LoxoneUnsupportedError` instead of crashing
-  with `RecursionError`, and a non-text key in `controls` is skipped with a
-  debug log (SR-1.4) where an `AttributeError` was possible; name-and-category kind guessing for digital inputs now
-  requires a whole word (a trailing plural is allowed), so a short table
-  word buried inside a longer one no longer decides the kind; light-scene
-  index keys that differ only in spelling ("1.0", " 1") no longer produce
-  duplicate entries; the display renderer keeps `%%` escapes and degree
-  signs in the text a value carries instead of re-expanding them, so
-  `100%%` renders as written and literal format text — an escaped NUL
-  included — survives the slot substitution; `motion()` on a Jalousie, Gate
-  or Window now answers the new `MotionDirection.UNKNOWN` when the travel
-  flags carry no direction rather than claiming the cover stands still (a
-  false flag beside an unreadable peer is no direction either); and the
-  command line dials port 443 when given `--tls` without `--port` and stops
-  quietly when its output pipe closes (`aioloxone raw | head` exits instead
-  of listening forever, also when the stream goes quiet after its last
-  line, and a caller's `run(out=...)` stream keeps its descriptor).
-
-### Fixed
-
 - A scene id above 2**53, given as an integer or as text, arrives exactly
   as it was given. `LightsceneRGB`
   spelled the id through the general wire-number format, which rounds past
@@ -787,6 +690,100 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   never rewrites the stream's descriptor any more; only the console script
   points its own stdout at devnull, when its reader is really gone (review
   round L.5c).
+
+### Security
+
+- `aioloxone record` no longer gives away where the house is. The sunrise and
+  sunset times in a recording, read beside its date, place a house to a few
+  tens of kilometres; they, the Miniserver's local clock and any other
+  sunrise, sunset, dawn, dusk, sun-position or time-zone state now read `0`
+  (a pseudonym in the text table), and the anonymiser's self-check refuses an
+  entry where one survived. The recording `tests/corpus/house-2026-11-11`,
+  made before this fix, carries those two values and is inside the 0.1.0
+  sdist on PyPI; an owner patch leaves it out of future sdists, and it is
+  retired with 0.1.1 (see below).
+- The anonymiser is now default-deny in the whole structure file, not only in
+  `msInfo`. A key, text or number it does not know as part of the Loxone
+  structure format is replaced (a pseudonym, or `0` for a number) instead of
+  passing through, so a name typed into a free-text field, a host name, a
+  token, a `user=`/`pass=` pair, a street address or a phone number stored as
+  a number no longer reaches a recording. A control's `details` block (where a
+  camera keeps its user and password) is dropped by the anonymiser itself.
+  Known room, category and control names are now found in any case and from
+  two characters on. Recordings made with the new rules say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "3"}`; the
+  anonymised structure keeps fewer fields than before.
+- A number in the structure is kept only where the record that holds it
+  uses that key for a protocol number (a room's or control's rating, a
+  control's restriction bits, a category's colour, the id of a weather
+  field, timer or mode, a statistic's frequency). Every number of `caller`,
+  `mailer`, `mediaServer` and of a section the anonymiser does not know now
+  reads `0`, so a phone number or a coordinate stored under a key called
+  `id`, `color` or `frequency` no longer reaches a recording. (The first
+  version of this entry claimed that already; it was not true for those
+  key names.)
+- A recording no longer keeps text that looks like a coordinate
+  (`51.0543`, `51,0543`, `51.05, 3.72`): it is replaced wherever it is
+  written, and the self-check refuses it. Ordinary measurements (`21.5 °C`,
+  `1013 hPa`) and clock times are kept, and so is the weather forecast.
+- Location states are found in more spellings: `sun_rise`, `dayLength`,
+  `solarNoon`, `localTime`, `gmtOffset`, `lat`/`lon` and the German and
+  Dutch words for sunrise, sunset and dusk now read `0` as well.
+- A state name or sub-control key that holds one of your room, category or
+  control names is replaced; an icon, a control or category type and a
+  weather label are kept only in their documented forms (a surname or a
+  token in those places is replaced, and so is a control type the library
+  does not know or a category type outside the four documented ones).
+- The anonymiser now works from a schema of the structure file instead of
+  rules about key names. Three review rounds showed the old rules leaking:
+  a phone number survived under `frequency` in a room or a nested object,
+  a private word survived as a state name once it was used twice, and an
+  icon field kept any lower-case word. Now a key the structure spec does
+  not describe at that place is removed together with its value, at any
+  depth (unknown sections, `caller`, `mailer`, `mediaServer`, `times`,
+  `modes`, `autopilot`, `roomGroups` included); a number is kept only in
+  its documented range (a rating 0 to 10, restriction bits 0 to 63, a
+  statistic frequency 0 to 12, …); a state name is kept only when the
+  controls spec documents it for that control's type, even if the type
+  occurs once; and an icon only as a custom `Icons/<uuid>.png`. The
+  self-check validates the written structure against the same schema.
+  Value-table numbers and text-table texts of states the spec does not
+  document now read `0` or a pseudonym. Recordings made with these rules
+  say anonymiser version `4`; they keep fewer fields and state names than
+  before, while every control, room and category whose id is schema-valid
+  stays.
+- Coordinates are found in more spellings, the same way when anonymising
+  and when checking: with leading zeros (`0013,1275`), with a degree sign or
+  minutes (`51°3'15"N`), and as a pair even when one half is round
+  (`53.26; 0.00`, `53,26; 13,12`). A reading with an explicit unit such as
+  `21.5432 °C` is a measurement again and is kept (the previous version
+  replaced it).
+- `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
+  `zomertijdOffset` and similar state names count as location states, in
+  the value table and the text table.
+- Recordings of real hardware are no longer part of this project. The
+  test corpus is synthetic only; the real-house recording
+  `tests/corpus/house-2026-11-11` is retired with 0.1.1, and a hand-built
+  entry of the same shape replaces it in the tests. `aioloxone record` stays,
+  as a best-effort local tool for someone who wants to share a recording of
+  their own Miniserver: review its output with
+  `scripts/record-checklist.md` and never commit it. Its documentation now
+  lists what the anonymiser does not catch.
+- Last hardening round of the anonymiser (recordings say version `5`). A
+  state name is kept only when a state table of the controls spec lists it,
+  so a command word (`on`) or a detail field (`maxLength`) no longer keeps
+  its values; a state bound as a list, a credential state and a free-text
+  state never keep their values, whatever other name shares their uuid, and
+  a section the anonymiser removes can no longer change a kept value. A
+  degree written with decimals (`51.00°`) is a coordinate; a reading with a
+  unit (`21.5432 W`) is kept. A format keeps only one bounded conversion, so
+  it cannot carry a long digit run. An IPv4-shaped `swVersion` is kept only
+  when it is the firmware the Miniserver reported. A text reply the
+  Miniserver sends as a binary message is dropped like any other text reply.
+  The self-check now applies exactly the rewrite's rules. A huge integer no
+  longer aborts a recording, and empty location text no longer counts as a
+  leak. An unknown control type string reaches the debug log only when it
+  is shaped like a type name.
 
 ## 0.1.0 - 2026-11-29
 

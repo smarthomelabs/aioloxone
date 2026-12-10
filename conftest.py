@@ -2,15 +2,12 @@
 
 Two things here, both about the shipped fake-Miniserver fixtures:
 
-``aioloxone.testing.pytest_plugin`` is registered as a ``pytest11`` entry point,
-so a *consumer* gets ``fake_miniserver`` by installing the library.  For this
-repository's own suite that early import is wrong for two reasons: the suite
-must load the fixtures the way its own code does rather than through package
-metadata, and an entry-point plugin is imported before ``pytest-cov`` starts
-measuring, which would report the whole testing package as never executed.
-``-p no:aioloxone`` (in ``addopts``) switches the auto-load off here; loading
-the plugin from this file keeps the fixtures and the coverage honest, and
-``tests/testing/test_plugin.py`` still asserts the entry point is registered.
+``aioloxone.testing.pytest_plugin`` is not a ``pytest11`` entry point, so
+installing the library never loads it into someone else's pytest run (finding
+L-M19, WP-P.9): a consumer names the module in its own ``conftest.py``, and so
+does this one.  Naming it is also what keeps the kit's coverage honest — the
+plugin is imported after ``pytest-cov`` starts measuring, so
+``tests/testing/test_plugin.py`` can read the shipped fixture code as executed.
 """
 
 import os

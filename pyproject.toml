@@ -9,8 +9,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aioloxone"
-version = "0.1.0"
-description = "Async, typed client library for the Loxone Miniserver (pre-alpha: 0.0.1 is a placeholder that reserves the name)"
+version = "0.2.0"
+description = "Async, typed Python client for the Loxone Miniserver: protocol, transport, typed structure model and a push API on your own aiohttp session"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"
@@ -18,10 +18,15 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "The aioloxone authors" }]
 keywords = ["asyncio", "home-automation", "loxone", "miniserver"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    # 0.x: the library is complete enough to build an integration on and the
+    # public API is still settling before 1.0, so a minor release may break it
+    # (CHANGELOG.md lists those first). Not a claim of stability: not 4 - Beta.
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Home Automation",
@@ -41,12 +46,14 @@ Repository = "https://github.com/smarthomelabs/aioloxone"
 Changelog = "https://github.com/smarthomelabs/aioloxone/blob/main/CHANGELOG.md"
 Issues = "https://github.com/smarthomelabs/aioloxone/issues"
 
-# The fake-Miniserver fixtures (WP-A.5) ship with the library: installing
-# aioloxone is all a consumer needs for `fake_miniserver` and
-# `fake_miniserver_factory`.  Only aioloxone.testing.pytest_plugin imports
-# pytest, so importing the library never pulls in a test dependency.
-[project.entry-points.pytest11]
-aioloxone = "aioloxone.testing.pytest_plugin"
+# The fake-Miniserver fixtures (WP-A.5) ship with the library, but they are not
+# a `pytest11` entry point (finding L-M19, WP-P.9): an entry-point plugin loads
+# into every pytest run on a machine that happens to have aioloxone installed -
+# Home Assistant core's own suite included, where a kit fixture name can collide
+# with the host suite's. A consumer opts in, in its own conftest.py:
+#     pytest_plugins = ["aioloxone.testing.pytest_plugin"]
+# Only aioloxone.testing.pytest_plugin imports pytest, so importing the library
+# never pulls in a test dependency.
 
 [dependency-groups]
 # Dev-only: nothing here is a runtime dependency (AGENTS.md "Never": a runtime
@@ -103,6 +110,16 @@ packages = ["src/aioloxone"]
 # evidence, but it does not ship: a downstream packager has no use for it and
 # PyPI is public. A recorded entry is excluded by its own path, so the next one
 # gets its own line here (and in `scripts/check_package_contents.py`).
+#
+# Finding L-M9 (WP-P.9): the shipped suite has to *run*. `tests/r3/` drives
+# `scripts/r3/`, `tests/provenance/git_env.py` and `tests/meta/guard_chain.py`
+# and its runbook under `docs/rework/queue/`, none of which ship, so its modules
+# failed at import in an extracted archive. It judges lane dispatch in this
+# repository, not the library, so it stays out - and `ci.yaml`'s `sdist` job now
+# runs the extracted suite, which is what keeps this list honest. The rest of the
+# suite either runs as shipped or skips with a reason where it reads a file this
+# list keeps out (the interface snapshots, `.gitleaks.toml`, `docs/corpus.md`,
+# `docs/transport.md`, `scripts/`).
 include = [
     "/src",
     "/tests",
@@ -119,6 +136,7 @@ include = [
 exclude = [
     "/tests/provenance",
     "/tests/meta",
+    "/tests/r3",
     "/tests/test_check_coverage.py",
     "/tests/corpus/house-2026-11-11",
 ]
@@ -194,10 +212,11 @@ exclude = ["^legacy/"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
-# conftest instead of the pytest11 entry point, because an entry-point plugin
-# is imported before pytest-cov starts measuring (see conftest.py).
-addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered -p no:aioloxone"
+# The shipped fixtures reach this suite the way they reach a consumer: the root
+# conftest names the plugin module (no `pytest11` entry point exists since
+# 0.2.0, finding L-M19), so the plugin is imported after pytest-cov starts
+# measuring and the kit's coverage is the real one.
+addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered"
 markers = [
     "slow: long-running tests, deselected by the fast prek subset (pytest-fast)",
 ]

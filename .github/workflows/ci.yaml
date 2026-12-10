@@ -6,6 +6,13 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # P.9c blocker 1: release.yaml calls this workflow as a reusable workflow so
+  # that publishing waits for every job here on the exact commit it publishes.
+  # A called workflow never gets more GITHUB_TOKEN permissions than the
+  # calling job grants it, and the release call grants `contents: read` —
+  # what this file declares below and all of its jobs need. No job reads a
+  # secret, so the call passes none.
+  workflow_call:
   schedule:
     # Weekly full matrix (macOS included): macOS minutes are billed at 10x on a
     # private repository, so pushes and pull requests run Linux only.
@@ -79,10 +86,20 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14"]
-        # macOS only for tags, manual runs and the weekly schedule (10x billing).
+        # macOS only for tags, manual runs, the weekly schedule and the
+        # release call: a call from release.yaml carries the caller's
+        # `release` event, so a release commit gets the same matrix a tag
+        # push gets (10x billing).
         os: ${{ fromJSON(((github.event_name == 'push' && github.ref_type != 'tag') || github.event_name == 'pull_request') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@v7
+        # Full history on the ubuntu-latest + 3.13 cell only: the provenance,
+        # guard-budget and r3 tests need ancestor SHAs and tags that a shallow
+        # clone lacks (P.9c recheck, major 1); every other cell stays shallow.
+        # Strings inside fromJSON, not 0/1: GitHub expressions treat the number
+        # 0 as falsy, so `&& 0 || 1` would resolve to 1 on every cell.
+        with:
+          fetch-depth: ${{ fromJSON(matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && '0' || '1') }}
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
@@ -244,6 +261,49 @@ jobs:
           name: provenance-reports
           path: provenance/
           if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # sdist: the archive PyPI shows a packager has to *work*. Finding L-M9: it was
+  # built and content-checked but nobody ran its tests, so it shipped a suite
+  # that could not start (`tests/r3` and the artefact checks import repository
+  # tooling that is deliberately not in it). This job builds it, extracts it and
+  # runs the suite from the extracted tree, which is exactly what a distro
+  # packager does with it. It sits above `build` because every owner-patch hunk
+  # must end on unchanged context and `build` is the file's last job (P.9c
+  # review, minor 1); nothing here needs anything, so file order is not a
+  # schedule.
+  # ---------------------------------------------------------------------------
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ env.DEFAULT_PYTHON }}
+      - run: uv build
+      - name: sdist and wheel contents
+        run: python3 scripts/check_package_contents.py dist
+      - name: Extract the sdist (as a packager does)
+        id: extract
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/sdist"
+          tar -xzf dist/aioloxone-*.tar.gz -C "${RUNNER_TEMP}/sdist"
+          root="$(find "${RUNNER_TEMP}/sdist" -maxdepth 1 -mindepth 1 -type d -name 'aioloxone-*' | head -1)"
+          test -n "${root}"
+          echo "root=${root}" >>"$GITHUB_OUTPUT"
+      - name: The extracted sdist runs its own tests
+        working-directory: ${{ steps.extract.outputs.root }}
+        # The workflow-wide UV_FROZEN=1 is right everywhere else, where uv.lock
+        # ships, and wrong here: an sdist carries no lockfile, so `uv sync` in
+        # the extracted tree resolves the dev group from PyPI the way a
+        # packager's does and would refuse to run frozen (P.9b review, item 2).
+        env:
+          UV_FROZEN: "0"
+        run: |
+          set -euo pipefail
+          uv sync --group dev
+          uv run --no-sync pytest -q -p no:cacheprovider
 
   # ---------------------------------------------------------------------------
   # build: sdist + wheel build cleanly; on a tag the version must equal the tag.
