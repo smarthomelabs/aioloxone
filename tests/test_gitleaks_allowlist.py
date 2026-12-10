@@ -217,14 +217,18 @@ def git_files() -> list[str]:
 
 
 def commit_state(commit: str) -> str:
-    """Where an allowlisted commit lives: ``"on-main"``, ``"local-only"`` or ``"absent"``.
+    """Where an allowlisted commit lives: ``"on-main"``, ``"local-only"``, ``"absent"`` or ``"shallow"``.
 
     ``on-main`` is what a CI history scan reads. The other two are the same entry
     seen from a checkout that does not carry the branch holding it - a CI checkout
     has fewer refs than the owner's machine - so the config has to name that fact
     instead of silently changing what the scan suppresses. ``main`` is spelled the
     same way here as anywhere else in the suite: the branch, or its remote-tracking
-    twin when this checkout only has that.
+    twin when this checkout only has that. ``shallow`` is a commit this checkout
+    cannot see because it is shallow (``fetch-depth: 1``, every CI cell but the
+    full-history ones): there "missing" and "older than the clone depth" look the
+    same, so nothing can be judged; the full-history checkouts (the secrets job and
+    the 3.13 test cell) judge it.
     """
     present = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{commit}^{{commit}}"],  # noqa: S607 - read-only
@@ -233,7 +237,13 @@ def commit_state(commit: str) -> str:
         check=False,
     ).returncode
     if present != 0:
-        return "absent"
+        shallow = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--is-shallow-repository"],  # noqa: S607 - read-only
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        return "shallow" if shallow == "true" else "absent"
     trunk = next(
         (
             ref
@@ -380,7 +390,7 @@ def test_every_allowlisted_path_and_commit_still_exists() -> None:
     for entry in allowlist_entries():
         for commit in entry.get("commits", ()):
             state = commit_state(str(commit))
-            if state == "on-main":
+            if state in {"on-main", "shallow"}:
                 continue
             description = str(entry.get("description", ""))
             assert "unreachable from main" in description, (
