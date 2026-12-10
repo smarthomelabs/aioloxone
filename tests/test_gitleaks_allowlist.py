@@ -11,9 +11,11 @@ the two halves are pinned together here.
 The config is owner-only (``scripts/guard/guard_paths.sh`` lists it in
 ``OWNER_ONLY``), so the allowlists are not edited in place on a branch: they ship
 as ``docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch``, and
-``26-gitleaks-loxone-state-uuids.patch`` is cut on top of it. This file therefore
+``26-gitleaks-loxone-state-uuids.patch`` is cut on top of it, then
+``proposed-patches/64-gitleaks-history-false-positives.patch`` (agent-cut, waiting
+for the owner). This file therefore
 tests the **effective** config - the tree's own once the owner has applied the
-chain (main carries both since ``c875d3b``), or the tree's own with the rest of the
+chain (main carries 12b and 26 since ``c875d3b``), or the tree's own with the rest of the
 chain replayed onto it in a throw-away copy before that. The applied world is
 proved, not assumed: the chain is taken back off a copy and replayed, and the
 result has to be the tree's config byte for byte. A config that fits no state of
@@ -33,7 +35,7 @@ Non-vacuity, four ways, each measured in WP-F.5:
   :func:`test_named_synthetic_keys_stay_allowlisted`) fails;
 * widen the ``FAKE_*`` regex and :func:`test_an_unmarked_key_is_not_allowlisted`
   fails;
-* change ``.gitleaks.toml`` in place so it is no state of the ``12b -> 26`` chain
+* change ``.gitleaks.toml`` in place so it is no state of the ``12b -> 26 -> 64`` chain
   (even by only appending an entry), and every test here fails at
   :func:`carried_patches`;
 * drop the ``unreachable from main`` clause from the ``commits`` entry and
@@ -70,8 +72,13 @@ pytestmark = pytest.mark.skipif(
     reason=".gitleaks.toml and the owner patches are repository process and do not ship in the sdist",
 )
 #: Every patch that moves the config, in apply order: ``26`` (the Loxone state-uuid
-#: entry) is cut against ``12b``'s output.
-PATCH_CHAIN = (PATCH_PATH, PATCH_DIR / "26-gitleaks-loxone-state-uuids.patch")
+#: entry) is cut against ``12b``'s output, and ``64`` (the four history-only false
+#: positives, commit + path + line shape) against ``26``'s.
+PATCH_CHAIN = (
+    PATCH_PATH,
+    PATCH_DIR / "26-gitleaks-loxone-state-uuids.patch",
+    REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "64-gitleaks-history-false-positives.patch",
+)
 
 #: Files holding synthetic NFC codes; the allowlist must keep covering them.
 NFC_FILES = (
@@ -126,8 +133,8 @@ def _replayed(applied: int) -> str | None:
 def carried_patches() -> int:
     """How many patches of :data:`PATCH_CHAIN` the tree's config already carries.
 
-    The owner applied ``12b`` and ``26`` to main together (``c875d3b``), so today that
-    is the whole chain; ``0`` is the world before, and anything in between is a
+    The owner applied ``12b`` and ``26`` to main together (``c875d3b``); ``64`` waits
+    for the owner, so main carries two of three; ``0`` is the world before, and anything in between is a
     partial application. Each count is checked by taking those patches off and
     replaying the chain (:func:`_replayed`), and the applied world must rebuild the
     tree's config byte for byte. A config that fits no count is a divergence - edited
@@ -146,7 +153,7 @@ def carried_patches() -> int:
             continue
         return applied
     pytest.fail(
-        ".gitleaks.toml matches no state of the 12b -> 26 chain: the config is "
+        ".gitleaks.toml matches no state of the 12b -> 26 -> 64 chain: the config is "
         "owner-only, so change it by amending a patch (or apply the patch) - never by "
         "editing the file on a branch"
     )

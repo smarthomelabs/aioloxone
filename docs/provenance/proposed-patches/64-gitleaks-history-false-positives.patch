@@ -1,0 +1,56 @@
+Owner patch 64: allowlist the four history-only gitleaks false positives.
+
+Why: CI's `secrets` job scans the whole history (`gitleaks git --log-opts=--all`,
+finding L-15) and has reported 4 leaks on every run since that scan went live:
+a control uuid under `parent_key` in two structure tests (commit 287631a8) and the
+`Token(token=TOKEN_TEXT, ...)` line in the auth tests (68e315e9) and in the R.3
+auth report that quotes it (9eb1cc9c). All four commits are on main and inside
+the v0.1.0 tag, so history cannot be rewritten; the work tree already scans clean.
+The release workflow waits for the whole CI run, so this blocks 0.2.0.
+
+What: two [[allowlists]] entries with condition = "AND": the commit, the path and
+the exact line shape must all match. The same value in any other commit or file,
+or any other value in these files, still reports.
+
+Apply from the repository root; the owner commits:
+    git apply docs/provenance/proposed-patches/64-gitleaks-history-false-positives.patch
+    ALLOW_PROTECTED_EDIT=1 git commit -am "chore: apply gitleaks owner patch 64"
+tests/test_gitleaks_allowlist.py carries 64 in its PATCH_CHAIN, so it passes
+before and after the patch is applied.
+
+diff --git a/.gitleaks.toml b/.gitleaks.toml
+index c93d8a3..cefa231 100644
+--- a/.gitleaks.toml
++++ b/.gitleaks.toml
+@@ -80,6 +80,31 @@ paths = [
+     '''^docs/rework/research/04-loxone-protocol-and-features\.md$''',
+ ]
+
++[[allowlists]]
++description = "History only (owner patch 64): two structure tests added in commit 287631a8 named a control by its Loxone object id, `parent_key = \"<8-4-4-16 hex uuid>\"`, which the generic api-key heuristic reads as a key; the id is a synthetic fixture uuid, never a credential. The commit, the two files and that line shape must all match, so any other value in those files, or that line in any other commit, still reports"
++condition = "AND"
++commits = ["287631a8c70cf7b62e649bf93da2ee596456f5e8"]
++paths = [
++    '''^tests/structure/test_diff\.py$''',
++    '''^tests/structure/test_parse\.py$''',
++]
++regexTarget = "line"
++regexes = ['''^\s*parent_key = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}"\s*$''']
++
++[[allowlists]]
++description = "History only (owner patch 64): the auth tests added in commit 68e315e9 build an expired token as `Token(token=TOKEN_TEXT, ...)`, and the R.3 auth report quoted that line in commit 9eb1cc9c; the generic api-key heuristic reads the `token=` assignment as a key, but TOKEN_TEXT is the module's synthetic test constant, never a credential. The commit, the file and that line shape must all match, so a literal token value anywhere still reports"
++condition = "AND"
++commits = [
++    "68e315e9bfb4ec0d06b36c2fa95f7b03e79b23df",
++    "9eb1cc9c550adc1a8f6cab44b891697505bfe65e",
++]
++paths = [
++    '''^tests/protocol/test_auth\.py$''',
++    '''^docs/rework/reports/WP-R\.3-auth\.md$''',
++]
++regexTarget = "line"
++regexes = ['''Token\(token=TOKEN_TEXT, valid_until=rig\.now - timedelta\(days=1\)\)''']
++
+ [[allowlists]]
+ description = "Synthetic JWT-shaped test value in a commit that no longer holds it (22 chars, ends in 'cr3t'); that commit is unreachable from main (it lives on the owner's pre-clean-room wip branch), so a CI history scan never reads it, and the entry only matters if that branch is ever pushed; settled by review in WP-F.5, not by rule"
+ commits = ["b3796a22a88cd788ff7268410d3a2178e05edfa8"]
