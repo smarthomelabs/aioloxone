@@ -26,10 +26,13 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING
 
 import pytest
 from hypothesis import HealthCheck, given, settings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 from hypothesis import strategies as st
 from patch22_support import isolated_env, materialize
 
@@ -455,18 +458,32 @@ def test_closing_a_worker_releases_its_exit_hook_and_pipes(tmp_path: Path, monke
     exited — and a child that had already exited kept stdout and stderr open.
     """
     monkeypatch.setattr(sys.modules[__name__], "_ANSWER_TIMEOUT_SECONDS", 5.0)
+    # The exit hooks are observed through register/unregister, not through
+    # CPython's private atexit._ncallbacks(): on 3.13 that count keeps the
+    # unregistered slot (it only drops on 3.14), so it cannot show a release.
+    # unregister drops every entry equal to the callable, as CPython's does.
+    hooks: list[Callable[[], object]] = []
+
+    def register(func: Callable[[], object]) -> Callable[[], object]:
+        hooks.append(func)
+        return func
+
+    def unregister(func: Callable[[], object]) -> None:
+        hooks[:] = [hook for hook in hooks if hook != func]
+
+    monkeypatch.setattr(atexit, "register", register)
+    monkeypatch.setattr(atexit, "unregister", unregister)
     plugin = tmp_path / "chatty.mjs"
     plugin.write_text(_CHATTY_PLUGIN, encoding="utf-8")
-    hooks_before = atexit._ncallbacks()  # noqa: SLF001 - CPython's own hook count
     worker = _parser(plugin)
     try:
-        assert atexit._ncallbacks() == hooks_before + 1  # noqa: SLF001
+        assert hooks == [worker.close]
         worker._proc.kill()  # noqa: SLF001 - the child exits before the worker is closed
         worker._proc.wait()  # noqa: SLF001
     finally:
         _PARSERS.pop(plugin.resolve(), None)
         worker.close()
-    assert atexit._ncallbacks() == hooks_before, "the closed worker's exit hook is gone"  # noqa: SLF001
+    assert hooks == [], "the closed worker's exit hook is gone"
     proc = worker._proc  # noqa: SLF001
     assert proc.stdin is not None
     assert proc.stdin.closed
