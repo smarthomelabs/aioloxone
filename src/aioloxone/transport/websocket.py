@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
 
 import aiohttp
 
-from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
+from aioloxone.errors import ErrorReason, LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol import commands
 from aioloxone.protocol.ll import LLResponse, ParsedReply
 from aioloxone.transport import tuning
@@ -332,7 +332,7 @@ class WebsocketChannel:
                     f"a websocket message exceeded the client-side limit of {tuning.MAX_MESSAGE_SIZE} bytes; "
                     "the connection was dropped by this library (close 1009)"
                 )
-                raise LoxoneProtocolError(message, reason="oversize-message")
+                raise LoxoneProtocolError(message, reason=ErrorReason.OVERSIZE_MESSAGE)
             break
         message = "the Miniserver closed the websocket"
         raise LoxoneConnectionError(message, close_code=self._ws.close_code)

@@ -59,7 +59,7 @@ import functools
 import sys
 
 from aioloxone._reading import as_number, as_whole_number, instant_number
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 
 __all__ = [
     "bits_of",
@@ -165,7 +165,7 @@ def _refuse_boolean(value: object) -> None:
     """
     if isinstance(value, bool):
         msg = f"a boolean is not a command number: {value!r}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 def _command_number(value: object) -> float:
@@ -194,7 +194,7 @@ def _command_number(value: object) -> float:
     number = as_number(value)
     if number is None:
         msg = f"{_spellable(value)} is not a finite number"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return number
 
 
@@ -228,7 +228,7 @@ def _refuse_unspellable_integer(value: object) -> None:
         limit = sys.get_int_max_str_digits()
         if limit and abs(value) >= _digit_limit_threshold(limit):
             msg = "an integer argument longer than the interpreter's integer-string limit"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 def _spellable(value: object) -> str:
@@ -342,7 +342,7 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
     number = instant_number(value)
     if number is None or (isinstance(number, float) and not number.is_integer()):
         msg = f"{_spellable(value)} is not a whole number"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     whole = int(number)
     if clamp and minimum is not None:
         whole = max(whole, minimum)
@@ -351,7 +351,7 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
         return whole
     if whole < minimum:
         msg = f"{_spellable(value)} is below {minimum}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return whole
 
 

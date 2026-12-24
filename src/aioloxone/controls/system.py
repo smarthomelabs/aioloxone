@@ -32,7 +32,7 @@ from xml.etree import ElementTree as ET
 
 from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
-from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 
 from ._shared import _refuse_unspellable_integer
@@ -135,12 +135,6 @@ _NTP_ERRORS_TAG: Final[str] = "NTPErrors"
 
 #: Counter attribute carrying an error count [R live run 2026-10-18 §13].
 _COUNT_ATTRIBUTE: Final[str] = "n"
-
-#: Refusal word for an oversized ``/jdev/sys/info`` reply.  README §Refusal words
-#: carries no size word, so this is the word this rebuild uses and the R.3 report
-#: files it as a spec gap [S; system.md §/jdev/sys/info — "refuse anything above
-#: 1 MiB before the parser sees it"].
-_TOO_LARGE_REASON: Final[str] = "too-large"
 
 #: ``globalStates.sunrise`` is documented in **seconds** since local midnight and
 #: ``globalStates.sunset`` in **minutes** — the asymmetry is in the document itself
@@ -393,7 +387,7 @@ def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
     """
     if not entry_uuid:
         msg = "message_center_issue_id needs a non-empty entry uuid"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if namespace:
         # The f-string below spells both parts; an integer past the interpreter's
         # integer-string limit would leak a bare ValueError from that spelling.
@@ -633,11 +627,11 @@ def _decode_sys_info_text(payload: bytes | str) -> str:
     if isinstance(payload, bytes):
         if len(payload) > MAX_SYS_INFO_BYTES:
             msg = f"/jdev/sys/info reply of {len(payload)} bytes exceeds the {MAX_SYS_INFO_BYTES} byte limit"
-            raise LoxoneProtocolError(msg, reason=_TOO_LARGE_REASON)
+            raise LoxoneProtocolError(msg, reason=ErrorReason.TOO_LARGE)
         return payload.decode("utf-8-sig", errors="replace")
     if len(encoded := payload.encode()) > MAX_SYS_INFO_BYTES:
         msg = f"/jdev/sys/info reply of {len(encoded)} bytes exceeds the {MAX_SYS_INFO_BYTES} byte limit"
-        raise LoxoneProtocolError(msg, reason=_TOO_LARGE_REASON)
+        raise LoxoneProtocolError(msg, reason=ErrorReason.TOO_LARGE)
     return payload.lstrip("\ufeff")
 
 
@@ -661,7 +655,7 @@ def parse_sys_info(payload: bytes | str) -> SysInfo:
         root = ET.fromstring(text)  # noqa: S314
     except ET.ParseError as error:
         msg = f"/jdev/sys/info reply is not XML: {error}"
-        raise LoxoneProtocolError(msg, reason="not_xml") from error
+        raise LoxoneProtocolError(msg, reason=ErrorReason.NOT_XML) from error
     attributes = dict(root.attrib)
     nodes = tuple(SysInfoNode(tag=child.tag, attributes=dict(child.attrib), text=child.text or "") for child in root)
     # One entry per tag, in the order the tags first appear, each holding that tag's
@@ -771,7 +765,7 @@ def _object_from_text(text: str) -> Mapping[str, object]:
         literal = None
     if literal is None:
         msg = "/jdev/cfg/api reply is not a readable object"
-        raise LoxoneProtocolError(msg, reason="not_an_object")
+        raise LoxoneProtocolError(msg, reason=ErrorReason.NOT_AN_OBJECT)
     return literal
 
 

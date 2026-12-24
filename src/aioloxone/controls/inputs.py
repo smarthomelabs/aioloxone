@@ -30,7 +30,7 @@ from types import MappingProxyType
 from typing import ClassVar, Final
 
 from aioloxone._reading import parse_json_text, text_or_none
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
@@ -444,7 +444,7 @@ def _updown_word(direction: UpDownDirection, action: str) -> str:
         # direction message-safe and refuse with the enumeration word, as
         # ``Radio.command_select`` does (README §Arguments out of range).
         msg = f"unknown rocker direction ({_spellable(direction)}) for action {action!r}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range") from None
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE) from None
 
 
 def updown_pulse_command(direction: UpDownDirection) -> str:
@@ -1052,7 +1052,7 @@ class Radio(Control):
         """
         if isinstance(output_id, bool):
             msg = f"radio control {self.uuid_action} cannot select the boolean {output_id!r}"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         # An integer the interpreter cannot spell refuses before the miss
         # message below would spell it (backlog L.5g item 3).
         _refuse_unspellable_integer(output_id)
@@ -1061,7 +1061,7 @@ class Radio(Control):
         if output_id in self.typed_details.outputs:
             return format_wire_number(output_id)
         msg = f"radio control {self.uuid_action} has no output {output_id}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
     def command_reset(self) -> str:
         """Deselect everything: ``activeOutput`` goes to 0 [D §Radio 4873-4876]."""

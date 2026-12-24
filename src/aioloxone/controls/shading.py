@@ -23,7 +23,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.structure.model import Control
 
 from ._shared import (
@@ -603,14 +603,14 @@ def jalousie_auto_command(mode: JalousieAutoMode | str) -> str | None:
             text = str(mode).strip()
         except Exception:  # noqa: BLE001 - a caller's own ``str`` may raise anything; the refusal must not leak it (review L.5m follow-up)
             msg = f"unknown jalousie auto mode {_spellable(mode)}"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range") from None
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE) from None
     if not text:
         return None
     try:
         wanted = JalousieAutoMode(text)
     except ValueError:
         msg = f"unknown jalousie auto mode {text!r}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range") from None
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE) from None
     if wanted is JalousieAutoMode.AUTO:
         return "auto"
     if wanted is JalousieAutoMode.OFF:

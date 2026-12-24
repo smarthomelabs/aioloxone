@@ -27,6 +27,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal
 
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneError,
     LoxoneInvalidCredentialsError,
     LoxoneOutOfServiceError,
@@ -198,22 +199,26 @@ def _final(signal: str, *, event: EventKind | None, reason: str | None, error: t
 
 
 #: close 4003 — blocked after failed logins; fatal, retrying extends the lockout [D + P].
-USER_BLOCKED: Final = _final("close 4003", event="auth_required", reason="user-blocked", error=LoxoneUserBlockedError)
+USER_BLOCKED: Final = _final(
+    "close 4003", event="auth_required", reason=ErrorReason.USER_BLOCKED, error=LoxoneUserBlockedError
+)
 #: close 4006 — the connecting user is disabled; fatal [D + P].
 USER_DISABLED: Final = _final(
-    "close 4006", event="auth_required", reason="user-disabled", error=LoxoneUserDisabledError
+    "close 4006", event="auth_required", reason=ErrorReason.USER_DISABLED, error=LoxoneUserDisabledError
 )
 #: LL 423 on a token command — the same user fact as close 4006, one meaning per
 #: carrier (auth §4.7/§8.2, T-31).
 USER_DISABLED_REPLY: Final = _final(
-    "LL 423", event="auth_required", reason="user-disabled", error=LoxoneUserDisabledError
+    "LL 423", event="auth_required", reason=ErrorReason.USER_DISABLED, error=LoxoneUserDisabledError
 )
 #: close 4004 / 4005 — a user changed: reconnect promptly from attempt 0; the
 #: next pass runs the stored-token path [D + P; I — LC-A.7-1].
 PROMPT_RECONNECT: Final = _retry("close 4004/4005", reset_backoff=True)
 #: close 4007 — firmware update: back off with a 60 s floor, no extra
 #: reauthentication [D + P; I — LC-A.7-2].
-FIRMWARE_UPDATE: Final = _retry("close 4007", min_delay=60.0, event="connection_changed", reason="firmware-update")
+FIRMWARE_UPDATE: Final = _retry(
+    "close 4007", min_delay=60.0, event="connection_changed", reason=ErrorReason.FIRMWARE_UPDATE
+)
 #: close 4008 / LL 901 — no event slot / connection limit: keep trying,
 #: ``SlotsExhausted`` once per outage [D + P; I — LC-A.7-3].
 SLOTS_EXHAUSTED: Final = _retry("close 4008 / LL 901", event="slots_exhausted")
@@ -235,7 +240,7 @@ PASSWORD_REJECTED: Final = _retry("LL 401 (password, below the window)", log_lev
 CREDENTIALS_ESCALATED: Final = _final(
     "LL 401 (password, escalated)",
     event="auth_required",
-    reason="invalid-credentials",
+    reason=ErrorReason.INVALID_CREDENTIALS,
     error=LoxoneInvalidCredentialsError,
 )
 #: close 1000 / 1001 / 1006 / 1011, TCP/network errors, the watchdog timeout.
@@ -246,7 +251,9 @@ MESSAGE_TOO_BIG: Final = _retry("close 1009")
 SERVER_RESTART: Final = _retry("close 1012/1013")
 #: Any other server-sent close code: survive a code invented after the spec; no
 #: auth action, no token decision, no login (transport §7.2).
-UNKNOWN_CLOSE_CODE: Final = _retry("close (unlisted)", event="connection_changed", reason="unknown-close-code")
+UNKNOWN_CLOSE_CODE: Final = _retry(
+    "close (unlisted)", event="connection_changed", reason=ErrorReason.UNKNOWN_CLOSE_CODE
+)
 #: An exception raised by this library's own code — propagate (transport §7.2).
 PROPAGATE: Final = _final("defect in aioloxone", event=None, reason=None, error=None)
 

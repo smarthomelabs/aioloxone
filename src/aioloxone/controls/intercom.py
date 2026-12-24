@@ -23,7 +23,7 @@ from typing import ClassVar, Final
 from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
 from aioloxone.contract import StateValue
 from aioloxone.controls._shared import _refuse_unspellable_integer, _spellable
-from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
@@ -236,7 +236,7 @@ class SecuredDetails:
         if channel == _AUDIO_CHANNEL:
             return (self._audio.user, self._audio.password)
         msg = f"unknown secured-details channel {_spellable(channel)}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
     def resolve_stream_url(self, parts: StreamAddressParts) -> str:
         """Replace the stream URL's placeholders textually [D §Intercom 3475-3489].
@@ -282,10 +282,10 @@ def parse_secured_details(raw: object) -> SecuredDetails | None:
             payload = json.loads(text)
         except ValueError:
             msg = "secured details reply is not JSON"
-            raise LoxoneProtocolError(msg, reason="not_an_object") from None
+            raise LoxoneProtocolError(msg, reason=ErrorReason.NOT_AN_OBJECT) from None
     if not isinstance(payload, Mapping):
         msg = "secured details reply is not a JSON object"
-        raise LoxoneProtocolError(msg, reason="not_an_object")
+        raise LoxoneProtocolError(msg, reason=ErrorReason.NOT_AN_OBJECT)
     video = _channel(payload.get(_VIDEO_SECTION))
     if not video and "streamUrl" in payload:
         video = dict(payload)
@@ -535,7 +535,7 @@ class IntercomV2(Control):
         whole = as_whole_number(index)
         if whole is None or whole < 0:
             msg = "answer index must be a non-negative integer"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         return f"playTts/{whole}"
 
     @staticmethod

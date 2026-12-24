@@ -32,7 +32,7 @@ from typing import Any, ClassVar, Final
 from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
 from aioloxone.controls._shared import _spellable
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.firmware import loxone_timestamp
 from aioloxone.structure.model import Control, JsonValue
@@ -949,7 +949,7 @@ def _checked_view(view: str) -> str:
         # so the refusal text names it by sign and digit count instead
         # (review L.5g Major 1, README §Arguments out of range).
         msg = f"unknown EnergyFlowMonitor view ({_spellable(view)}), expected one of {sorted(EFM_VIEWS)}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return view
 
 
@@ -962,7 +962,7 @@ def node_value_command(view: str, node_uuids: Sequence[str]) -> str:
     """
     if not node_uuids:
         msg = "getNodeValue needs at least one node uuid"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return f"getNodeValue/{_checked_view(view)}/{';'.join(node_uuids)}"
 
 

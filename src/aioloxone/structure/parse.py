@@ -23,7 +23,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from aioloxone._reading import text_or_none
-from aioloxone.errors import LoxoneUnsupportedError
+from aioloxone.errors import ErrorReason, LoxoneUnsupportedError
 
 from .index import build_index
 from .locks import Restrictions
@@ -160,7 +160,7 @@ def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the document as a mapping, or raise the one fatal error (SR-1.4)."""
     if isinstance(data, Mapping):
         return data
-    feature = "structure file"
+    feature = ErrorReason.STRUCTURE_FILE
     try:
         loaded = json.loads(check_and_decode_if_needed(data))
     except RecursionError as error:

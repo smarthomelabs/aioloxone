@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneProtocolError
 from aioloxone.protocol.const import ProtocolDiagnostic
 from aioloxone.protocol.messages import (
     BinaryFile,
@@ -305,14 +305,14 @@ def parse_header(data: bytes) -> MessageHeader:
     """
     if len(data) != HEADER_LENGTH:
         message = f"a message header is {HEADER_LENGTH} bytes, got {len(data)}"
-        raise LoxoneProtocolError(message, reason="header-length")
+        raise LoxoneProtocolError(message, reason=ErrorReason.HEADER_LENGTH)
     bin_type, identifier, info, _reserved, length = _HEADER.unpack(data)
     if bin_type != IDENTIFIER_BYTE:
         message = f"header opens with 0x{bin_type:02x}, not the message-type byte 0x{IDENTIFIER_BYTE:02x}"
-        raise LoxoneProtocolError(message, reason="header-byte-0")
+        raise LoxoneProtocolError(message, reason=ErrorReason.HEADER_BYTE_0)
     if not 0 <= identifier <= _MAX_IDENTIFIER:
         message = f"unknown message identifier {identifier}"
-        raise LoxoneProtocolError(message, reason="header-identifier")
+        raise LoxoneProtocolError(message, reason=ErrorReason.HEADER_IDENTIFIER)
     return MessageHeader(
         type=MessageType(identifier),
         info=info,
@@ -437,7 +437,7 @@ class FrameDecoder:
         if len(frame) > HEADER_LENGTH and frame[0] == IDENTIFIER_BYTE:
             return self._install(parse_header(frame[:HEADER_LENGTH]), tail=frame[HEADER_LENGTH:])
         message = f"{len(frame)} binary bytes without a pending header"
-        raise LoxoneProtocolError(message, reason="body-without-header")
+        raise LoxoneProtocolError(message, reason=ErrorReason.BODY_WITHOUT_HEADER)
 
     # -- AWAIT_BODY ---------------------------------------------------------
 
@@ -527,7 +527,7 @@ class FrameDecoder:
                 f"body of {len(self._collected)} bytes overruns the declared {declared} "
                 f"for identifier {int(pending.header.type)}"
             )
-            raise LoxoneProtocolError(message, reason="body-overrun")
+            raise LoxoneProtocolError(message, reason=ErrorReason.BODY_OVERRUN)
         if len(self._collected) < declared:
             return []
         body = bytes(self._collected)
@@ -602,7 +602,7 @@ class FrameDecoder:
                 f"body of {len(self._collected)} bytes overruns the declared {header.length} "
                 f"for identifier {int(header.type)}"
             )
-            raise LoxoneProtocolError(message, reason="body-overrun")
+            raise LoxoneProtocolError(message, reason=ErrorReason.BODY_OVERRUN)
         if header.estimated or len(self._collected) < header.length:
             return []
         body = bytes(self._collected)
@@ -617,7 +617,7 @@ class FrameDecoder:
                 f"{len(tail)} bytes followed identifier {int(header.type)}, "
                 "which carries no payload, or a zero-length header"
             )
-            raise LoxoneProtocolError(message, reason="body-overrun")
+            raise LoxoneProtocolError(message, reason=ErrorReason.BODY_OVERRUN)
 
     def _complete(self, rule: _BodyRow, body: bytes) -> list[Message]:
         """Build the completed message for ``rule`` and collect its table diagnostics."""
