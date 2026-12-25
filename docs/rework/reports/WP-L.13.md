@@ -94,15 +94,15 @@ Nothing in `src/` was wrong, and nothing in `src/` changed:
 
 - `tests/transport/conftest.py`: new `supervisor_sleeping(client, clock, delay)`. True only
   when `client._supervisor.next_delay` equals `delay` **and** a sleeper with exactly that
-  deadline is pending. It is `None`-safe, so it can be used as an `eventually` predicate
-  before a supervisor exists. `Live.sleeping` now delegates to it (same behaviour, one
+  deadline is pending. It is false until the supervisor's first decision sets
+  `next_delay`, so it can be used as an `eventually` predicate from the start. `Live.sleeping` now delegates to it (same behaviour, one
   implementation).
 - `tests/transport/test_session_lifecycle.py`: `_backing_off` deleted. All three of its call
   sites wait on `supervisor_sleeping(client, clock, 1 * FACTOR)` — the supervisor's first
   window back-off, 1 s × the fixed 0.75 jitter — with a comment saying why any-sleeper is not
   the same predicate.
 
-The three assertions the test makes are unchanged: exactly one `aioloxone-session` task,
+The four assertions the test makes are unchanged: exactly one `aioloxone-session` task,
 `client.state is ConnectionState.CONNECTING`, `gather(*runs)` returns after `close()`, and no
 `aioloxone-*` task is left. The new wait is strictly stronger than the old one: it also
 requires that *the* supervisor, not a pass, is sleeping at the first window delay.
@@ -159,9 +159,9 @@ missing, unchanged from the base revision: this work package added no executable
 
 ## Notes for the owner
 
-- `open pass` sleepers are a general trap in these tests: `ManualClock` never removes a
-  cancelled future from `_sleepers`, so "any pending sleeper" is now a wrong predicate
-  everywhere. `test_r11` and `test_c2` only escaped it because they wait after the pass has
+- `open pass` sleepers are a general trap in these tests: an open pass keeps live sleepers
+  on the injected clock (the keepalive and the read timeout), so "any pending sleeper" is a
+  wrong predicate for "the supervisor is backing off". `test_r11` and `test_c2` only escaped it because they wait after the pass has
   ended; all three now use `supervisor_sleeping`.
 - `run()` re-raising the first-pass error when `close()` latched during the handoff
   (`session.py:849-850`) is intended (§7.6), but it does mean a host that closes at shutdown
