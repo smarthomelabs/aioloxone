@@ -84,7 +84,7 @@ The local rerun reproduced the same 581 environment failures and setup
 errors from sockets, nested sandboxing, and the offline build dependency.
 The package export assertion that failed in the first run passed.
 
-STEP 2 (committed e7d7b04) READY-DONE: errors: test and document public error reasons
+STEP 2 READY: errors: test and document public error reasons
 
 The API contract lists the member names and exact strings consumers can use.
 The tests pin the public import and string compatibility, check for aliases,
@@ -94,4 +94,62 @@ The integrator confirmed green hooks and 160 passing error, contract, and
 documentation tests on `e7d7b04`. The integrator's full-suite and coverage
 results above are from step 1.
 
-WP L.12 STATUS: DONE | head e7d7b04 | Full suite and coverage passed at step 1, and hooks and 160 focused tests passed at step 2.
+## Fix round L.12b
+
+STEP 1 READY: errors: guard fixed reason literals throughout source
+
+Fixed reasons can reach an exception through a local variable, so the new
+source scan catches those literals wherever they occur and allows one use of
+each listed state key, redaction field, or diagnostic note per file. The six
+reviewed sites pass enum members directly, and `SecuredCommandExpired.reason`
+uses `ErrorReason | Literal["expired"]` so mypy also checks that path.
+
+Non-vacuous: reverting the firmware-floor error to a local
+`feature = "firmware-below-floor"` fails
+`tests/test_errors.py::test_source_uses_enum_for_fixed_reason_values`.
+The revert was made in a temporary copy. The test exited 1 with the following
+output (temporary directory prefix removed).
+
+```text
+    assert not ["aioloxone/transport/http.py:204: 'firmware-below-floor'"]
+tests/test_errors.py:129: AssertionError: Use ErrorReason for fixed reasons:
+=========================== short test summary info ============================
+FAILED tests/test_errors.py::test_source_uses_enum_for_fixed_reason_values - ...
+1 failed in 0.42s
+```
+
+| Step 1 gate | Output |
+|---|---|
+| `uv run --frozen pytest -q -p no:cacheprovider tests/test_errors.py tests/test_contract.py` | `161 passed in 4.01s` |
+| `uv run --frozen mypy` | `Success: no issues found in 204 source files` |
+| `uv run --frozen ruff check` | `All checks passed!` |
+| `uv run --frozen ruff format --check` | `205 files already formatted` |
+
+The integrator committed step 1 as `272308f` and reported 4917 passing tests
+and a passing coverage gate. The hook's fast subset passed on retry after
+`test_r2_concurrent_runs_share_one_first_pass_grace` failed twice under load.
+
+STEP 2 READY: errors: export and document public reason members
+
+Export `ErrorReason` from its defining module so it appears in the module's
+public API as well as the package root. The hierarchy checks still compare all
+public exceptions with the contract and frozen snapshot. The contract and
+enum docstring describe the reason members on connection events, and the
+changelog calls out the `repr()` change for consumers that match it.
+
+Non-vacuous: removing `ErrorReason` from `errors.__all__` fails
+`tests/test_errors.py::test_error_reason_is_public_and_string_compatible`.
+The temporary-copy test exited 1 with `AssertionError: assert 'ErrorReason' in`
+the module's export list, and pytest reported `1 failed in 0.13s`.
+
+| Step 2 gate | Output |
+|---|---|
+| `uv run --frozen pytest -q -p no:cacheprovider tests/test_errors.py tests/test_contract.py` | `161 passed in 3.99s` |
+| `uv run --frozen mypy` | `Success: no issues found in 204 source files` |
+| `uv run --frozen ruff check` | `All checks passed!` |
+| `uv run --frozen ruff format --check` | `205 files already formatted` |
+
+The integrator runs the hooks and full suite. This workspace cannot bind
+loopback for the full suite.
+
+WP L.12 STATUS: DONE | head (integrator commits) | Both steps passed the focused gates, and the integrator verified the full suite and coverage at 272308f.
