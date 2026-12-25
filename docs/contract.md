@@ -413,9 +413,12 @@ Import `ErrorReason` from `aioloxone` to check a fixed reason on
 `exc.reason == ErrorReason.PROBE_REPLY_UNPARSABLE`. Members are strings and
 compare equal to the values below.
 
-The field can also contain a generated string such as
+`LoxoneError.reason` can also contain a generated string such as
 `remote-status-<status>` or `truncated-table:<table>`, a caller-supplied
 string, or `None`.
+
+Close-policy members also appear on `ConnectionChanged.reason` and
+`AuthRequired.reason`.
 
 | Member | String value |
 |---|---|

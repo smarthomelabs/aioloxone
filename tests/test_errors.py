@@ -15,6 +15,8 @@ from hypothesis import strategies as st
 
 from aioloxone import ErrorReason, errors
 
+NON_EXCEPTION_EXPORTS = frozenset({"ErrorReason"})
+
 EXPECTED_TREE: dict[str, str | None] = {
     "LoxoneError": None,
     "LoxoneConnectionError": "LoxoneError",
@@ -47,6 +49,7 @@ EXTRA_BASES: dict[str, tuple[type, ...]] = {
 
 def test_error_reason_is_public_and_string_compatible() -> None:
     assert ErrorReason is errors.ErrorReason
+    assert ErrorReason.__name__ in errors.__all__
     probe_error = errors.LoxoneConnectionError(reason=ErrorReason.PROBE_REPLY_UNPARSABLE)
     firmware_error = errors.LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR)
     assert probe_error.reason == "probe-reply-unparsable"
@@ -132,7 +135,7 @@ def test_source_uses_enum_for_fixed_reason_values() -> None:
 
 def test_hierarchy_matches_the_contract() -> None:
     """The inheritance table in docs/contract.md is the whole public tree."""
-    assert set(errors.__all__) == set(EXPECTED_TREE)
+    assert set(errors.__all__) - NON_EXCEPTION_EXPORTS == set(EXPECTED_TREE)
     for name, parent in EXPECTED_TREE.items():
         cls = getattr(errors, name)
         assert issubclass(cls, errors.LoxoneError)
@@ -251,7 +254,7 @@ def test_base_class_catches_every_library_failure() -> None:
         "LoxoneArgumentError": ("refused",),
     }
     kwargs: dict[str, dict[str, Any]] = {"LoxoneArgumentError": {"reason": "no_such_command"}}
-    for name in errors.__all__:
+    for name in EXPECTED_TREE:
         cls = getattr(errors, name)
         with pytest.raises(errors.LoxoneError):
             raise cls(*args.get(name, ()), **kwargs.get(name, {}))
@@ -292,15 +295,14 @@ def test_the_documented_error_table_is_the_shipped_hierarchy() -> None:
     the row — fails here rather than in an integration flow.
     """
     table = contract_error_table()
+    expected = set(errors.__all__) - NON_EXCEPTION_EXPORTS - DOCUMENTED_IN_PROSE
     assert table, "the error table in docs/contract.md must be parseable"
-    assert table == set(errors.__all__) - DOCUMENTED_IN_PROSE, (
-        f"table-only: {sorted(table - set(errors.__all__))} class-only: {sorted(set(errors.__all__) - table)}"
-    )
+    assert table == expected, f"table-only: {sorted(table - expected)} class-only: {sorted(expected - table)}"
 
 
 def test_the_shipped_tree_is_the_whole_public_tree() -> None:
     """No class ships that the hierarchy test above does not place in the tree."""
-    assert set(EXPECTED_TREE) == set(errors.__all__)
+    assert set(EXPECTED_TREE) == set(errors.__all__) - NON_EXCEPTION_EXPORTS
 
 
 @pytest.mark.parametrize("reason", ["not_xml", "not_an_object", "oversize-body", "configuration"])
@@ -521,7 +523,7 @@ def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
     """
     snapshot = _snapshot_classes()
     assert snapshot, "the snapshot must describe the classes, not only __all__"
-    assert set(snapshot) == set(errors.__all__), "the snapshot's classes and the shipped ones are one list"
+    assert set(snapshot) == set(errors.__all__) - NON_EXCEPTION_EXPORTS
 
     for name, (snapshot_bases, snapshot_params) in snapshot.items():
         live = getattr(errors, name)
@@ -538,12 +540,12 @@ def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
 
 
 @_NEEDS_THE_SNAPSHOT
-def test_the_error_module_exports_the_snapshot_list_exactly() -> None:
-    """``errors.__all__`` is the snapshot's list — no dropped name, no extra one."""
+def test_the_error_module_exports_the_snapshot_list_and_enum() -> None:
+    """``errors.__all__`` adds the reason enum to the snapshot's exports."""
     tree = ast.parse(ERRORS_PYI.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in node.targets):
             listed = [ast.literal_eval(element) for element in cast("ast.List", node.value).elts]
-            assert set(listed) == set(errors.__all__)
+            assert set(listed) | NON_EXCEPTION_EXPORTS == set(errors.__all__)
             return
     pytest.fail("the snapshot carries no __all__ to compare against")

@@ -15,6 +15,7 @@ from __future__ import annotations
 from enum import StrEnum, unique
 
 __all__ = [
+    "ErrorReason",
     "LoxoneArgumentError",
     "LoxoneAuthError",
     "LoxoneCommandError",
@@ -37,13 +38,15 @@ __all__ = [
 
 @unique
 class ErrorReason(StrEnum):
-    """Fixed machine-readable reason strings emitted by aioloxone errors.
+    """Fixed machine-readable reasons emitted by aioloxone errors and events.
 
-    Members compare equal to their string values. Some reasons are generated
-    at runtime, such as ``remote-status-<status>`` for a Remote Connect HTTP
-    status and ``truncated-table:<table>`` for a named binary table. The
-    ``reason`` attribute also accepts caller-supplied strings, including
-    feature names used by ``LoxoneUnsupportedError``, or may be ``None``.
+    Members compare equal to their string values. Close-policy members also
+    appear on ``ConnectionChanged.reason`` and ``AuthRequired.reason``.
+    Some error reasons are generated at runtime, such as
+    ``remote-status-<status>`` for a Remote Connect HTTP status and
+    ``truncated-table:<table>`` for a named binary table. ``LoxoneError.reason``
+    also accepts caller-supplied strings, including feature names used by
+    ``LoxoneUnsupportedError``, or may be ``None``.
     """
 
     ARGUMENT_OUT_OF_RANGE = "argument_out_of_range"
