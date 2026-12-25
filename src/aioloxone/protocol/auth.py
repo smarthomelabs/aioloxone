@@ -37,7 +37,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 from aioloxone.contract import TokenChanged, TokenData
 from aioloxone.errors import (
@@ -1398,7 +1398,7 @@ class SecuredCommandExpired:
     """
 
     request: SecuredRequest
-    reason: str
+    reason: ErrorReason | Literal["expired"]
 
 
 type SecuredOutcome = Send | SecuredCommandExpired

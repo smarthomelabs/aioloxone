@@ -160,21 +160,20 @@ def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the document as a mapping, or raise the one fatal error (SR-1.4)."""
     if isinstance(data, Mapping):
         return data
-    feature = ErrorReason.STRUCTURE_FILE
     try:
         loaded = json.loads(check_and_decode_if_needed(data))
     except RecursionError as error:
         # Review m20: nesting past the JSON parser's stack is a document the
         # library refuses, told with the feature's own word — a raw
         # RecursionError escaping here would read as a library defect.
-        reason = f"{feature}: JSON nesting too deep to parse"
-        raise LoxoneUnsupportedError(feature, reason) from error
+        message = f"{ErrorReason.STRUCTURE_FILE}: JSON nesting too deep to parse"
+        raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message) from error
     except (json.JSONDecodeError, ValueError) as error:
-        reason = f"{feature}: not parsable as JSON ({error})"
-        raise LoxoneUnsupportedError(feature, reason) from error
+        message = f"{ErrorReason.STRUCTURE_FILE}: not parsable as JSON ({error})"
+        raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message) from error
     if not isinstance(loaded, dict):
-        reason = f"{feature}: not a JSON object"
-        raise LoxoneUnsupportedError(feature, reason)
+        message = f"{ErrorReason.STRUCTURE_FILE}: not a JSON object"
+        raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message)
     return loaded
 
 

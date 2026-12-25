@@ -542,9 +542,8 @@ class FakeClient:
         self._refuse_without_a_pass()
         control = self._controls.get(cmd.uuid)
         if control is not None and control.is_secured:
-            feature = ErrorReason.SECURED_CONTROL
             message = "a secured control is written through secured_command()"
-            raise LoxoneUnsupportedError(feature, message, reason=feature)
+            raise LoxoneUnsupportedError(ErrorReason.SECURED_CONTROL, message)
         self._check_writable(control)
         return await self._write(cmd, secured=False)
 
@@ -594,9 +593,8 @@ class FakeClient:
         self._fire_http_status(path)
         entry = self._files.get(path.strip("/").lower())
         if entry is None:
-            word = ErrorReason.ROUTE_UNKNOWN
             message = "the Miniserver does not know this route"
-            raise LoxoneUnsupportedError(word, message, reason=word)
+            raise LoxoneUnsupportedError(ErrorReason.ROUTE_UNKNOWN, message)
         return entry
 
     async def sys_info(self) -> str:

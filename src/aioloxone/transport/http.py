@@ -103,8 +103,7 @@ def http_error(status: int, *, html_404: bool = False) -> LoxoneError:
         the server, not a credential fact.
     """
     if html_404:
-        word = ErrorReason.ROUTE_UNKNOWN
-        return LoxoneUnsupportedError(word, "the Miniserver does not know this route", reason=word)
+        return LoxoneUnsupportedError(ErrorReason.ROUTE_UNKNOWN, "the Miniserver does not know this route")
     kind = HTTP_STATUS_ERRORS.get(status, LoxoneConnectionError)
     message = f"the Miniserver answered HTTP {status}"
     if kind is LoxoneUserDisabledError:
@@ -202,9 +201,8 @@ def check_firmware_floor(info: ApiKeyInfo) -> None:
             the message.
     """
     if not meets_minimum_firmware(info.version):
-        feature = ErrorReason.FIRMWARE_BELOW_FLOOR
         message = f"firmware {info.version} is below the supported floor"
-        raise LoxoneUnsupportedError(feature, message)
+        raise LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR, message)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

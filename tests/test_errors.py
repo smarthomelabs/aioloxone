@@ -93,6 +93,43 @@ def test_error_raise_sites_use_enum_for_fixed_reasons() -> None:
     assert not offenders, "Use ErrorReason for fixed reasons:\n" + "\n".join(offenders)
 
 
+NON_REASON_LITERAL_ALLOWLIST = {
+    ("aioloxone/_anonymise_schema.py", "jLocked"): "Structure-file state key in the anonymiser schema.",
+    ("aioloxone/testing/client.py", "jLocked"): "Structure-file state key used to look up a lock UUID.",
+    ("aioloxone/transport/session.py", "jLocked"): "Structure-file state key used to look up a lock UUID.",
+    ("aioloxone/redaction.py", "timeout"): "Field name in the verify_spec redaction allowlist.",
+    ("aioloxone/protocol/auth.py", "unroutable-control"): "Note in a protocol diagnostic result.",
+}
+
+
+def test_source_uses_enum_for_fixed_reason_values() -> None:
+    """Catch fixed reasons even when stored in locals or passed through helpers."""
+    root = Path(__file__).resolve().parents[1] / "src"
+    values = {reason.value for reason in ErrorReason}
+    allowed = NON_REASON_LITERAL_ALLOWLIST.copy()
+    offenders: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if relative == "aioloxone/errors.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            node.body[0].value
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and ast.get_docstring(node, clean=False) is not None
+            and isinstance(node.body[0], ast.Expr)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if node.value in values and node not in docstrings and allowed.pop((relative, node.value), None) is None:
+                offenders.append(f"{relative}:{node.lineno}: {node.value!r}")
+
+    assert not offenders, "Use ErrorReason for fixed reasons:\n" + "\n".join(offenders)
+    assert not allowed, f"Remove unused reason literal exceptions: {sorted(allowed)}"
+
+
 def test_hierarchy_matches_the_contract() -> None:
     """The inheritance table in docs/contract.md is the whole public tree."""
     assert set(errors.__all__) == set(EXPECTED_TREE)

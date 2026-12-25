@@ -1097,9 +1097,8 @@ class MiniserverClient:
         """
         control = self._controls.get(cmd.uuid)
         if control is not None and control.is_secured:
-            feature = ErrorReason.SECURED_CONTROL
             message = "a secured control is written through secured_command()"
-            raise LoxoneUnsupportedError(feature, message, reason=feature)
+            raise LoxoneUnsupportedError(ErrorReason.SECURED_CONTROL, message)
         self._check_writable(control)
         return await self._send_write(commands.io(cmd.uuid, cmd.action), "plain", cmd.verify)
 
