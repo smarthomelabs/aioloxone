@@ -406,6 +406,76 @@ typed builder produced: the builders own the escaping and the domains, and a
 blanket second pass would double-escape every family escaper. This gate is for
 the value that came from outside the type system (WP-P.8, review finding M16).
 
+### Error reasons
+
+Import `ErrorReason` from `aioloxone` to check a fixed reason on
+`LoxoneError.reason`, for example
+`exc.reason == ErrorReason.PROBE_REPLY_UNPARSABLE`. Members are strings and
+compare equal to the values below.
+
+The field can also contain a generated string such as
+`remote-status-<status>` or `truncated-table:<table>`, a caller-supplied
+string, or `None`.
+
+| Member | String value |
+|---|---|
+| `ARGUMENT_OUT_OF_RANGE` | `argument_out_of_range` |
+| `AUTH_DEADLINE` | `auth-deadline` |
+| `BODY_OVERRUN` | `body-overrun` |
+| `BODY_WITHOUT_HEADER` | `body-without-header` |
+| `CONNECTION_LOST` | `connection-lost` |
+| `CREDENTIALS_REJECTED` | `credentials-rejected` |
+| `DYNDNS_HOST_FORM` | `dyndns-host-form` |
+| `FENC_REPLY_UNUSABLE` | `fenc-reply-unusable` |
+| `FIRMWARE_BELOW_FLOOR` | `firmware-below-floor` |
+| `FIRMWARE_UPDATE` | `firmware-update` |
+| `HASH_ALG_UNSUPPORTED` | `hash-alg-unsupported` |
+| `HEADER_BYTE_0` | `header-byte-0` |
+| `HEADER_IDENTIFIER` | `header-identifier` |
+| `HEADER_LENGTH` | `header-length` |
+| `INVALID_CREDENTIALS` | `invalid-credentials` |
+| `J_LOCKED` | `jLocked` |
+| `KEYEXCHANGE_REJECTED` | `keyexchange-rejected` |
+| `KEY_REQUEST_REJECTED` | `key-request-rejected` |
+| `LL_REFUSAL` | `ll-refusal` |
+| `LL_UNPARSABLE` | `ll-unparsable` |
+| `MINUTES_OUT_OF_RANGE` | `minutes-out-of-range` |
+| `NETWORK` | `network` |
+| `NOT_AN_OBJECT` | `not_an_object` |
+| `NOT_XML` | `not_xml` |
+| `NO_SUCH_COMMAND` | `no_such_command` |
+| `OVERSIZE_BODY` | `oversize-body` |
+| `OVERSIZE_MESSAGE` | `oversize-message` |
+| `PROBE_REPLY_UNPARSABLE` | `probe-reply-unparsable` |
+| `PUBLIC_KEY_NOT_SPKI` | `public-key-not-spki` |
+| `PUBLIC_KEY_STALE` | `public-key-stale` |
+| `READ_ONLY` | `read-only` |
+| `REMOTE_PORT_CLOSED` | `remote-port-closed` |
+| `ROUTE_UNKNOWN` | `route-unknown` |
+| `SALT_REJECTED` | `salt-rejected` |
+| `SALT_UNUSABLE` | `salt-unusable` |
+| `SECURED_CONTROL` | `secured-control` |
+| `SECURED_QUEUE_EXPIRY` | `secured-queue-expiry` |
+| `STRUCTURE_FILE` | `structure file` |
+| `TEXT_NOT_UTF8` | `text-not-utf8` |
+| `TIMEOUT` | `timeout` |
+| `TLS_TARGET_NO_SERIAL` | `tls-target-no-serial` |
+| `TOKEN_ACQUISITION_REFUSED` | `token-acquisition-refused` |
+| `TOKEN_COMMAND_REFUSED` | `token-command-refused` |
+| `TOKEN_INVALID` | `token-invalid` |
+| `TOKEN_REFRESH_FAILED` | `token-refresh-failed` |
+| `TOKEN_RIGHTS_DENIED` | `token-rights-denied` |
+| `TOO_LARGE` | `too-large` |
+| `UNKNOWN_CLOSE_CODE` | `unknown-close-code` |
+| `UNROUTABLE_CONTROL` | `unroutable-control` |
+| `URL_CHOICE` | `url-choice` |
+| `URL_HOST` | `url-host` |
+| `URL_SCHEME` | `url-scheme` |
+| `USER_BLOCKED` | `user-blocked` |
+| `USER_DISABLED` | `user-disabled` |
+| `UUID_LENGTH` | `uuid-length` |
+| `WATCHDOG` | `watchdog` |
+
 ## Serialisation
 
 `to_jsonable(obj)` converts contract objects to plain JSON data:

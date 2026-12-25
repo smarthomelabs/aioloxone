@@ -13,7 +13,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from aioloxone import errors
+from aioloxone import ErrorReason, errors
 
 EXPECTED_TREE: dict[str, str | None] = {
     "LoxoneError": None,
@@ -43,6 +43,54 @@ EXTRA_BASES: dict[str, tuple[type, ...]] = {
     "LoxoneError": (Exception,),
     "LoxoneArgumentError": (ValueError,),
 }
+
+
+def test_error_reason_is_public_and_string_compatible() -> None:
+    assert ErrorReason is errors.ErrorReason
+    probe_error = errors.LoxoneConnectionError(reason=ErrorReason.PROBE_REPLY_UNPARSABLE)
+    firmware_error = errors.LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR)
+    assert probe_error.reason == "probe-reply-unparsable"
+    assert firmware_error.reason == "firmware-below-floor"
+
+
+def test_error_reason_values_are_unique() -> None:
+    values = [reason.value for reason in ErrorReason.__members__.values()]
+    assert len(set(values)) == len(values)
+
+
+def _literal_reasons(value: ast.expr) -> list[str]:
+    if isinstance(value, ast.IfExp):
+        return _literal_reasons(value.body) + _literal_reasons(value.orelse)
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return [value.value]
+    return []
+
+
+def test_error_raise_sites_use_enum_for_fixed_reasons() -> None:
+    """Include returned errors and helpers that forward reasons to exceptions."""
+    root = Path(__file__).resolve().parents[1] / "src" / "aioloxone"
+    forwarding_helpers = {"_configuration", "_request_error", "_final", "_retry"}
+    offenders: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
+                continue
+            name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+            if name not in EXPECTED_TREE and name not in forwarding_helpers:
+                continue
+            reasons = [kw.value for kw in node.keywords if kw.arg == "reason"]
+            if name == "LoxoneLockedError":
+                reasons.extend(node.args[:1])
+            if name == "LoxoneUnsupportedError" and not reasons:
+                reasons.extend(node.args[:1])
+                reasons.extend(kw.value for kw in node.keywords if kw.arg == "feature")
+            for value in reasons:
+                offenders.extend(
+                    f"{path.relative_to(root)}:{value.lineno}: {word!r}" for word in _literal_reasons(value)
+                )
+
+    assert not offenders, "Use ErrorReason for fixed reasons:\n" + "\n".join(offenders)
 
 
 def test_hierarchy_matches_the_contract() -> None:

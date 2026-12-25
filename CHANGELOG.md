@@ -8,6 +8,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Added
+
+- Import `ErrorReason` from `aioloxone` to check fixed exception reasons by
+  name. Its members compare equal to the existing reason strings.
+
 ## 0.2.0 - 2026-12-10
 
 ### Breaking changes
