@@ -157,6 +157,22 @@ async def settle(rounds: int = 20) -> None:
         await asyncio.sleep(0)
 
 
+def supervisor_sleeping(client: MiniserverClient, clock: ManualClock, delay: float) -> bool:
+    """Whether the *supervisor* sleeps exactly ``delay`` on the manual clock right now.
+
+    Not "some sleeper is pending": an open pass sleeps its own keepalive and
+    read-timeout gaps on the same clock, so a predicate that only counts
+    sleepers is true while the first pass is still running and says nothing
+    about the supervisor (WP L.13).
+    """
+    supervisor = client._supervisor  # noqa: SLF001 - the supervisor's own reading
+    if supervisor is None or supervisor.next_delay != pytest.approx(delay):
+        return False
+    due = clock._t + delay  # noqa: SLF001 - the manual clock's own reading
+    pending = [deadline for deadline, future in clock._sleepers if not future.done()]  # noqa: SLF001
+    return any(abs(deadline - due) < 1e-9 for deadline in pending)
+
+
 async def eventually(predicate: Callable[[], bool], *, rounds: int = 400) -> None:
     """Yield to the loop until ``predicate`` holds; fail after ``rounds`` short waits."""
     for _ in range(rounds):
@@ -279,11 +295,7 @@ class Live:
 
     def sleeping(self, delay: float) -> bool:
         """Whether the supervisor sleeps exactly ``delay`` on the manual clock right now."""
-        due = self.clock._t + delay  # noqa: SLF001 - the manual clock's own reading
-        pending = [deadline for deadline, future in self.clock._sleepers if not future.done()]  # noqa: SLF001
-        return self.client._supervisor.next_delay == pytest.approx(delay) and any(  # noqa: SLF001
-            abs(deadline - due) < 1e-9 for deadline in pending
-        )
+        return supervisor_sleeping(self.client, self.clock, delay)
 
     async def back_off(self, delay: float) -> None:
         """Wait until the supervisor sleeps ``delay``, then move the clock past it."""
