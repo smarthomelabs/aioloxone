@@ -55,7 +55,17 @@ from aioloxone.testing import (
 )
 from aioloxone.transport import AuthFailureLedger, MiniserverClient, tuning
 
-from .conftest import FACTOR, FixedRng, Live, ManualClock, eventually, make_client, settle, start_live
+from .conftest import (
+    FACTOR,
+    FixedRng,
+    Live,
+    ManualClock,
+    eventually,
+    make_client,
+    settle,
+    start_live,
+    supervisor_sleeping,
+)
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
@@ -993,10 +1003,6 @@ def _wake_due(clock: ManualClock, seconds: float) -> None:
             future.set_result(None)
 
 
-def _backing_off(clock: ManualClock) -> bool:
-    return any(not future.done() for _, future in clock._sleepers)
-
-
 async def _stored_token(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> Any:
     seed = make_client(fake, http)
     clients.append(seed)
@@ -1017,7 +1023,9 @@ async def test_r2_concurrent_runs_share_one_first_pass_grace(
         client = make_client(fake, http, clock=clock, rng=FixedRng())
         clients.append(client)
         runs = [asyncio.create_task(client.run()), asyncio.create_task(client.run())]
-        await eventually(lambda: _backing_off(clock))
+        # The handoff, not "something sleeps": an open pass sleeps its own 90 s
+        # read timeout, so any-sleeper is true before the 401 even arrives (WP L.13).
+        await eventually(lambda: supervisor_sleeping(client, clock, 1 * FACTOR))
         await settle()
         assert sum(1 for task in asyncio.all_tasks() if task.get_name() == "aioloxone-session") == 1
         assert client.state is ConnectionState.CONNECTING
@@ -1324,7 +1332,7 @@ async def test_r11_connect_and_run_judge_one_401_by_their_own_rule(
             await connecting
         assert caught.value.code == 401
         assert ledger.failures == 1
-        await eventually(lambda: _backing_off(clock))
+        await eventually(lambda: supervisor_sleeping(client, clock, 1 * FACTOR))
         assert not running.done()  # in the supervisor's §7.5 window
         assert client.state is ConnectionState.CONNECTING
         await client.close()
@@ -1601,7 +1609,7 @@ async def test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap(
         monkeypatch.setattr(client, "_settle_boot", settle_and_schedule)
         running = asyncio.create_task(client.run())
         await eventually(lambda: bool(third) and third[0].done())
-        await eventually(lambda: _backing_off(clock))
+        await eventually(lambda: supervisor_sleeping(client, clock, 1 * FACTOR))
         with pytest.raises(LoxoneError):
             third[0].result()
         assert phases == [0]
