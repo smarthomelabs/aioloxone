@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Final
 import aiohttp
 
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneArgumentError,
     LoxoneCommandRejected,
     LoxoneConnectionError,
@@ -182,7 +183,7 @@ def _checked_path(path: str) -> None:
     )
     if outside_domain:
         message = "the device file path cannot ride the token form"
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 def _oversize() -> LoxoneProtocolError:
@@ -192,7 +193,7 @@ def _oversize() -> LoxoneProtocolError:
     ``MAX_SYS_INFO_BYTES`` for ``sys_info`` (``controls/system.md`` §1).
     """
     message = "the device reply is larger than the read limit"
-    return _request_error(message, reason="oversize-body")
+    return _request_error(message, reason=ErrorReason.OVERSIZE_BODY)
 
 
 def _ll_refusal(body: bytes) -> LLResponse | None:
@@ -235,7 +236,7 @@ def _refused(refusal: LLResponse) -> LoxoneCommandRejected:
     """
     control = refusal.control or "the device read"
     message = f"the Miniserver refused {control} with Code {refusal.code}"
-    return LoxoneCommandRejected(refusal.code, message, reason="ll-refusal")
+    return LoxoneCommandRejected(refusal.code, message, reason=ErrorReason.LL_REFUSAL)
 
 
 def _route_word(path: str) -> str:
@@ -345,16 +346,16 @@ async def _get_key(
         raise http_error(reply.code, html_404=True)
     if not isinstance(reply, LLResponse):
         message = "the getkey answer carries no LL envelope"
-        raise _request_error(message, reason="ll-unparsable")
+        raise _request_error(message, reason=ErrorReason.LL_UNPARSABLE)
     if reply.code != _CODE_OK:
         raise http_error(reply.code)
     key = _one_time_key(reply)
     if not key:
         message = "the getkey answer carries no usable key"
-        raise _request_error(message, reason="salt-unusable")
+        raise _request_error(message, reason=ErrorReason.SALT_UNUSABLE)
     if not _is_hex(key):
         message = "the getkey answer carries a key that is not hex"
-        raise _request_error(message, reason="salt-unusable")
+        raise _request_error(message, reason=ErrorReason.SALT_UNUSABLE)
     return key
 
 

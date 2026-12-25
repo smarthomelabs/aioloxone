@@ -13,7 +13,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from aioloxone import errors
+from aioloxone import ErrorReason, errors
+
+NON_EXCEPTION_EXPORTS = frozenset({"ErrorReason"})
 
 EXPECTED_TREE: dict[str, str | None] = {
     "LoxoneError": None,
@@ -45,9 +47,95 @@ EXTRA_BASES: dict[str, tuple[type, ...]] = {
 }
 
 
+def test_error_reason_is_public_and_string_compatible() -> None:
+    assert ErrorReason is errors.ErrorReason
+    assert ErrorReason.__name__ in errors.__all__
+    probe_error = errors.LoxoneConnectionError(reason=ErrorReason.PROBE_REPLY_UNPARSABLE)
+    firmware_error = errors.LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR)
+    assert probe_error.reason == "probe-reply-unparsable"
+    assert firmware_error.reason == "firmware-below-floor"
+
+
+def test_error_reason_values_are_unique() -> None:
+    values = [reason.value for reason in ErrorReason.__members__.values()]
+    assert len(set(values)) == len(values)
+
+
+def _literal_reasons(value: ast.expr) -> list[str]:
+    if isinstance(value, ast.IfExp):
+        return _literal_reasons(value.body) + _literal_reasons(value.orelse)
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return [value.value]
+    return []
+
+
+def test_error_raise_sites_use_enum_for_fixed_reasons() -> None:
+    """Include returned errors and helpers that forward reasons to exceptions."""
+    root = Path(__file__).resolve().parents[1] / "src" / "aioloxone"
+    forwarding_helpers = {"_configuration", "_request_error", "_final", "_retry"}
+    offenders: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
+                continue
+            name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+            if name not in EXPECTED_TREE and name not in forwarding_helpers:
+                continue
+            reasons = [kw.value for kw in node.keywords if kw.arg == "reason"]
+            if name == "LoxoneLockedError":
+                reasons.extend(node.args[:1])
+            if name == "LoxoneUnsupportedError" and not reasons:
+                reasons.extend(node.args[:1])
+                reasons.extend(kw.value for kw in node.keywords if kw.arg == "feature")
+            for value in reasons:
+                offenders.extend(
+                    f"{path.relative_to(root)}:{value.lineno}: {word!r}" for word in _literal_reasons(value)
+                )
+
+    assert not offenders, "Use ErrorReason for fixed reasons:\n" + "\n".join(offenders)
+
+
+NON_REASON_LITERAL_ALLOWLIST = {
+    ("aioloxone/_anonymise_schema.py", "jLocked"): "Structure-file state key in the anonymiser schema.",
+    ("aioloxone/testing/client.py", "jLocked"): "Structure-file state key used to look up a lock UUID.",
+    ("aioloxone/transport/session.py", "jLocked"): "Structure-file state key used to look up a lock UUID.",
+    ("aioloxone/redaction.py", "timeout"): "Field name in the verify_spec redaction allowlist.",
+    ("aioloxone/protocol/auth.py", "unroutable-control"): "Note in a protocol diagnostic result.",
+}
+
+
+def test_source_uses_enum_for_fixed_reason_values() -> None:
+    """Catch fixed reasons even when stored in locals or passed through helpers."""
+    root = Path(__file__).resolve().parents[1] / "src"
+    values = {reason.value for reason in ErrorReason}
+    allowed = NON_REASON_LITERAL_ALLOWLIST.copy()
+    offenders: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if relative == "aioloxone/errors.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            node.body[0].value
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and ast.get_docstring(node, clean=False) is not None
+            and isinstance(node.body[0], ast.Expr)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if node.value in values and node not in docstrings and allowed.pop((relative, node.value), None) is None:
+                offenders.append(f"{relative}:{node.lineno}: {node.value!r}")
+
+    assert not offenders, "Use ErrorReason for fixed reasons:\n" + "\n".join(offenders)
+    assert not allowed, f"Remove unused reason literal exceptions: {sorted(allowed)}"
+
+
 def test_hierarchy_matches_the_contract() -> None:
     """The inheritance table in docs/contract.md is the whole public tree."""
-    assert set(errors.__all__) == set(EXPECTED_TREE)
+    assert set(errors.__all__) - NON_EXCEPTION_EXPORTS == set(EXPECTED_TREE)
     for name, parent in EXPECTED_TREE.items():
         cls = getattr(errors, name)
         assert issubclass(cls, errors.LoxoneError)
@@ -166,7 +254,7 @@ def test_base_class_catches_every_library_failure() -> None:
         "LoxoneArgumentError": ("refused",),
     }
     kwargs: dict[str, dict[str, Any]] = {"LoxoneArgumentError": {"reason": "no_such_command"}}
-    for name in errors.__all__:
+    for name in EXPECTED_TREE:
         cls = getattr(errors, name)
         with pytest.raises(errors.LoxoneError):
             raise cls(*args.get(name, ()), **kwargs.get(name, {}))
@@ -207,15 +295,14 @@ def test_the_documented_error_table_is_the_shipped_hierarchy() -> None:
     the row — fails here rather than in an integration flow.
     """
     table = contract_error_table()
+    expected = set(errors.__all__) - NON_EXCEPTION_EXPORTS - DOCUMENTED_IN_PROSE
     assert table, "the error table in docs/contract.md must be parseable"
-    assert table == set(errors.__all__) - DOCUMENTED_IN_PROSE, (
-        f"table-only: {sorted(table - set(errors.__all__))} class-only: {sorted(set(errors.__all__) - table)}"
-    )
+    assert table == expected, f"table-only: {sorted(table - expected)} class-only: {sorted(expected - table)}"
 
 
 def test_the_shipped_tree_is_the_whole_public_tree() -> None:
     """No class ships that the hierarchy test above does not place in the tree."""
-    assert set(EXPECTED_TREE) == set(errors.__all__)
+    assert set(EXPECTED_TREE) == set(errors.__all__) - NON_EXCEPTION_EXPORTS
 
 
 @pytest.mark.parametrize("reason", ["not_xml", "not_an_object", "oversize-body", "configuration"])
@@ -436,7 +523,7 @@ def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
     """
     snapshot = _snapshot_classes()
     assert snapshot, "the snapshot must describe the classes, not only __all__"
-    assert set(snapshot) == set(errors.__all__), "the snapshot's classes and the shipped ones are one list"
+    assert set(snapshot) == set(errors.__all__) - NON_EXCEPTION_EXPORTS
 
     for name, (snapshot_bases, snapshot_params) in snapshot.items():
         live = getattr(errors, name)
@@ -453,12 +540,12 @@ def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
 
 
 @_NEEDS_THE_SNAPSHOT
-def test_the_error_module_exports_the_snapshot_list_exactly() -> None:
-    """``errors.__all__`` is the snapshot's list — no dropped name, no extra one."""
+def test_the_error_module_exports_the_snapshot_list_and_enum() -> None:
+    """``errors.__all__`` adds the reason enum to the snapshot's exports."""
     tree = ast.parse(ERRORS_PYI.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in node.targets):
             listed = [ast.literal_eval(element) for element in cast("ast.List", node.value).elts]
-            assert set(listed) == set(errors.__all__)
+            assert set(listed) | NON_EXCEPTION_EXPORTS == set(errors.__all__)
             return
     pytest.fail("the snapshot carries no __all__ to compare against")

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
 from aioloxone.contract import DaytimerEntry, WeatherEntry
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneProtocolError
 from aioloxone.protocol.const import ProtocolDiagnostic
 from aioloxone.protocol.timebase import EPOCH_2009_UTC, loxone_time_from_2009_epoch
 from aioloxone.protocol.timebase import weather_entry_time as forecast_time
@@ -137,7 +137,7 @@ def uuid_from_bytes_le(raw: bytes) -> str:
     """
     if len(raw) != UUID_BYTES:
         message = f"a wire UUID is {UUID_BYTES} bytes, got {len(raw)}"
-        raise LoxoneProtocolError(message, reason="uuid-length")
+        raise LoxoneProtocolError(message, reason=ErrorReason.UUID_LENGTH)
     canonical = str(UUID(bytes_le=bytes(raw)))
     return f"{canonical[:23]}{canonical[24:]}"
 
@@ -215,7 +215,7 @@ def decode_text_records(body: bytes) -> tuple[list[TextEntry], list[ProtocolDiag
             text = raw_text.decode()
         except UnicodeDecodeError as exc:
             message = f"text-table record text is not UTF-8: {exc}"
-            raise LoxoneProtocolError(message, reason="text-not-utf8") from exc
+            raise LoxoneProtocolError(message, reason=ErrorReason.TEXT_NOT_UTF8) from exc
         records.append(
             TextEntry(
                 uuid=uuid_from_bytes_le(raw_uuid),

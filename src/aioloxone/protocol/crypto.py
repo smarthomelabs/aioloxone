@@ -52,7 +52,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
-from aioloxone.errors import LoxoneProtocolError, LoxoneUnsupportedError
+from aioloxone.errors import ErrorReason, LoxoneProtocolError, LoxoneUnsupportedError
 from aioloxone.protocol import const
 
 __all__ = [
@@ -102,9 +102,6 @@ ENCRYPTED_COMMAND_NUL_TERMINATED: Final[bool] = False
 #: encoding of a path segment.
 CREDENTIAL_ENCODING: Final[str] = "utf-8"
 
-#: The reason word of §3.1a: an algorithm outside :class:`HashAlg` is never guessed.
-_HASH_ALG_UNSUPPORTED: Final[str] = "hash-alg-unsupported"
-
 _ENVELOPE_SALT: Final[str] = "salt"
 # Outbound the rotation envelope is spelled the document's way, ``nextSalt``
 # [D v16 p. 9 "Update the {salt}"]; inbound the envelope word is matched
@@ -145,7 +142,7 @@ class HashAlg(StrEnum):
             return cls(value)
         except ValueError as exc:
             message = f"hash algorithm {value!r} is not supported"
-            raise LoxoneUnsupportedError(_HASH_ALG_UNSUPPORTED, message) from exc
+            raise LoxoneUnsupportedError(ErrorReason.HASH_ALG_UNSUPPORTED, message) from exc
 
 
 def credential_bytes(text: str) -> bytes:
@@ -226,13 +223,13 @@ def load_miniserver_public_key(pem: str) -> RSAPublicKey:
     try:
         der = base64.b64decode(_join_base64(body), validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise LoxoneProtocolError(message, reason="public-key-not-spki") from exc
+        raise LoxoneProtocolError(message, reason=ErrorReason.PUBLIC_KEY_NOT_SPKI) from exc
     try:
         key = load_der_public_key(der)
     except ValueError as exc:
-        raise LoxoneProtocolError(message, reason="public-key-not-spki") from exc
+        raise LoxoneProtocolError(message, reason=ErrorReason.PUBLIC_KEY_NOT_SPKI) from exc
     if not isinstance(key, RSAPublicKey):
-        raise LoxoneProtocolError(message, reason="public-key-not-spki")
+        raise LoxoneProtocolError(message, reason=ErrorReason.PUBLIC_KEY_NOT_SPKI)
     return key
 
 
@@ -390,7 +387,7 @@ class SessionKey:
         """
         message = "an encrypted reply could not be decrypted"
         if not data:
-            raise LoxoneProtocolError(message, reason="fenc-reply-unusable")
+            raise LoxoneProtocolError(message, reason=ErrorReason.FENC_REPLY_UNUSABLE)
         decryptor = Cipher(algorithms.AES(self.key), modes.CBC(self.iv)).decryptor()
         return strip_reply_padding(decryptor.update(_pad_final_block(data)) + decryptor.finalize())
 
@@ -570,12 +567,12 @@ def decrypt_control(session: SessionKey, control: str) -> str:
     try:
         raw = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise LoxoneProtocolError(message, reason="fenc-reply-unusable") from exc
+        raise LoxoneProtocolError(message, reason=ErrorReason.FENC_REPLY_UNUSABLE) from exc
     plain = session.aes_decrypt(raw)
     try:
         return plain.decode(CREDENTIAL_ENCODING)
     except UnicodeDecodeError as exc:
-        raise LoxoneProtocolError(message, reason="fenc-reply-unusable") from exc
+        raise LoxoneProtocolError(message, reason=ErrorReason.FENC_REPLY_UNUSABLE) from exc
 
 
 def _unquote_if_encoded(value: str) -> str:

@@ -46,7 +46,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 
 if TYPE_CHECKING:  # the structure layer imports this module, so the type is named, never imported here
     from aioloxone.structure.model import Structure
@@ -240,7 +240,7 @@ class Command:
             raise ValueError(msg)
         if not isinstance(self.action, str):
             msg = f"Command.action must be text, got {type(self.action).__name__}"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

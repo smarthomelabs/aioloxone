@@ -71,6 +71,7 @@ from aioloxone.contract import (
     VerifySpec,
 )
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneAuthError,
     LoxoneCommandRejected,
     LoxoneConnectionError,
@@ -306,7 +307,7 @@ async def probe(
     """
     if port is not None and not _PORT_FLOOR <= port <= _PORT_CEILING:
         message = "the address carries an unusable port"
-        raise LoxoneConnectionError(message, reason="url-host")
+        raise LoxoneConnectionError(message, reason=ErrorReason.URL_HOST)
     address = parse_url(host)
     decision = decide_tls(address.scheme if address.scheme_given else None, ssl, None)
     if port is not None:
@@ -1096,9 +1097,8 @@ class MiniserverClient:
         """
         control = self._controls.get(cmd.uuid)
         if control is not None and control.is_secured:
-            feature = "secured-control"
             message = "a secured control is written through secured_command()"
-            raise LoxoneUnsupportedError(feature, message, reason=feature)
+            raise LoxoneUnsupportedError(ErrorReason.SECURED_CONTROL, message)
         self._check_writable(control)
         return await self._send_write(commands.io(cmd.uuid, cmd.action), "plain", cmd.verify)
 
@@ -1129,7 +1129,7 @@ class MiniserverClient:
                 )
                 if not isinstance(salt_reply, LLResponse):
                     message = "the visualisation salt reply carries no envelope"
-                    raise LoxoneProtocolError(message, reason="ll-unparsable")
+                    raise LoxoneProtocolError(message, reason=ErrorReason.LL_UNPARSABLE)
                 outcomes = self._secured_queue.on_visusalt(salt_reply, self._clock.now())
             finally:
                 self._secured_queue.clear()
@@ -1137,7 +1137,7 @@ class MiniserverClient:
             if isinstance(outcome, SecuredCommandExpired):
                 if outcome.reason == "expired":
                     message = "the secured command expired before its salt arrived"
-                    raise LoxoneTimeoutError(message, reason="secured-queue-expiry")
+                    raise LoxoneTimeoutError(message, reason=ErrorReason.SECURED_QUEUE_EXPIRY)
                 raise LoxoneCommandRejected(salt_reply.code, reason=outcome.reason)
             if not isinstance(outcome, Send):
                 raise LoxoneCommandRejected(salt_reply.code)
@@ -2368,7 +2368,7 @@ class MiniserverClient:
         current = self._states.get(lock_uuid) if lock_uuid else None
         lock = parse_lock(current.value) if current is not None else UNLOCKED
         if not is_writable(control, lock):
-            raise LoxoneLockedError("jLocked" if lock.is_locked else "read-only")
+            raise LoxoneLockedError(ErrorReason.J_LOCKED if lock.is_locked else ErrorReason.READ_ONLY)
 
     async def _send_write(
         self, command: str, form: Form, verify: VerifySpec | None, *, secured: bool = False

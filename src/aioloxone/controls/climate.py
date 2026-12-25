@@ -31,7 +31,7 @@ from enum import IntEnum, IntFlag, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
 from aioloxone._reading import as_count, as_number, as_whole_number, parse_json_text, text_or_none
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import units as structure_units
 from aioloxone.structure.model import Control
@@ -258,7 +258,7 @@ def _floor_to_step(value: float, step: float = TEMPERATURE_STEP) -> float:
     return round(max(0.0, math.floor(steps) * step), _NUMBER_PRECISION)
 
 
-def _refuse(argument: str, value: object, word: str = "argument_out_of_range") -> Never:
+def _refuse(argument: str, value: object, word: ErrorReason = ErrorReason.ARGUMENT_OUT_OF_RANGE) -> Never:
     """Refuse an argument before it reaches the wire [S README §Refusal words].
 
     The value is spelled message-safe: ``repr`` of an integer past the
@@ -2196,7 +2196,7 @@ class IRoomController(Control):
         """
         target = _CLIMATE_TO_ROOM_MODE.get(mode)
         if target is None or target in _UNSELECTABLE_ROOM_MODES:
-            _refuse("mode", mode.value, word="no_such_command")
+            _refuse("mode", mode.value, word=ErrorReason.NO_SUCH_COMMAND)
         restricted = as_whole_number(self.details.get("restrictedToMode"))
         if restricted == self.RESTRICTED_COOLING_ONLY and target is LegacyRoomMode.AUTOMATIC_HEAT:
             _refuse("mode", mode.value)

@@ -66,6 +66,7 @@ from .contract import (
     to_jsonable,
 )
 from .errors import (
+    ErrorReason,
     LoxoneArgumentError,
     LoxoneAuthError,
     LoxoneCommandError,
@@ -101,6 +102,7 @@ __all__ = [
     "ConnectionState",
     "DaytimerEntry",
     "DaytimerEvent",
+    "ErrorReason",
     "LoxoneArgumentError",
     "LoxoneAuthError",
     "LoxoneCommandError",

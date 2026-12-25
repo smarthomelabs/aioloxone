@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from aioloxone.errors import LoxoneConnectionError
+from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.redaction import hidden_repr
 
 if TYPE_CHECKING:
@@ -164,20 +164,20 @@ def parse_url(text: str) -> ParsedUrl:
         split = urlsplit(raw if scheme_given else f"http://{raw}")
     except ValueError as exc:
         message = "the address cannot be parsed"
-        raise _configuration(message, reason="url-host") from exc
+        raise _configuration(message, reason=ErrorReason.URL_HOST) from exc
     scheme = split.scheme.lower()
     if scheme not in _DEFAULT_PORTS:
         message = "only http and https addresses are accepted"
-        raise _configuration(message, reason="url-scheme")
+        raise _configuration(message, reason=ErrorReason.URL_SCHEME)
     host = split.hostname or ""
     if not host or any(character.isspace() for character in host):
         message = "the address carries no usable host"
-        raise _configuration(message, reason="url-host")
+        raise _configuration(message, reason=ErrorReason.URL_HOST)
     try:
         explicit = split.port
     except ValueError as exc:
         message = "the address carries an unusable port"
-        raise _configuration(message, reason="url-host") from exc
+        raise _configuration(message, reason=ErrorReason.URL_HOST) from exc
     port = explicit if explicit is not None else _DEFAULT_PORTS[scheme]
     return ParsedUrl(scheme=scheme, host=host, port=port, path=split.path, scheme_given=scheme_given)
 
@@ -229,7 +229,7 @@ def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMA
     """
     if _HOST_FORM_FORBIDDEN.search(ip) or not is_ip_address(ip):
         message = "the certificate hostname is built from a bare IP address only"
-        raise _configuration(message, reason="dyndns-host-form")
+        raise _configuration(message, reason=ErrorReason.DYNDNS_HOST_FORM)
     dashed = ip.replace(".", "-").replace(":", "-")
     return f"{dashed}.{serial}.dyndns.{cloud_domain}"
 
@@ -266,7 +266,7 @@ def tls_dial_target(
         return target
     if not serial:
         message = "a TLS dial at an IP address needs the device serial"
-        raise _configuration(message, reason="tls-target-no-serial")
+        raise _configuration(message, reason=ErrorReason.TLS_TARGET_NO_SERIAL)
     domain = target.cloud_domain or DEFAULT_CLOUD_DOMAIN
     return DialTarget(
         scheme=target.scheme,
@@ -295,7 +295,7 @@ def split_host_port(text: str, default_port: int) -> tuple[str, int]:
         host, _, port_text = value.rpartition(":") if ":" in value else (value, "", "")
     if not host or (port_text and not _DECIMAL.match(port_text)):
         message = "the cloud service answered an unusable address"
-        raise _configuration(message, reason="url-host")
+        raise _configuration(message, reason=ErrorReason.URL_HOST)
     return host, int(port_text) if port_text else default_port
 
 
@@ -374,7 +374,7 @@ def clouddns_target(body: Mapping[str, Any], *, prefer_https: bool) -> DialTarge
         raise _remote_status(status)
     if not _flag(is_open):
         message = "the cloud service reports the Miniserver port closed"
-        raise LoxoneConnectionError(message, reason="remote-port-closed")
+        raise LoxoneConnectionError(message, reason=ErrorReason.REMOTE_PORT_CLOSED)
     scheme = "https" if use_https else "http"
     host, port = split_host_port(address, _DEFAULT_PORTS[scheme])
     center = body.get("DataCenter")

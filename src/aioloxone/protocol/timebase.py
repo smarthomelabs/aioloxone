@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from typing import NoReturn
 
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneProtocolError
 
 __all__ = [
     "EPOCH_2009_UTC",
@@ -195,4 +195,4 @@ def time_of_day_to_minutes(text: str) -> int:
 def _raise_minutes_out_of_range(value: str) -> NoReturn:
     """Raise the single protocol error type for a value outside §9.4's domain."""
     message = f"minutes-since-midnight value {value!r} is outside the domain 0..{MINUTES_PER_DAY}"
-    raise LoxoneProtocolError(message, reason="minutes-out-of-range")
+    raise LoxoneProtocolError(message, reason=ErrorReason.MINUTES_OUT_OF_RANGE)

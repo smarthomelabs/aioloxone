@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final, cast
 
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneProtocolError
 from aioloxone.protocol.const import LL_AUTH_COMMAND_WORDS
 
 __all__ = [
@@ -229,7 +229,7 @@ def parse_ll(text: str) -> ParsedReply:
     if page is not None:
         return page
     message = "text message is neither an LL envelope, nor bare JSON, nor an HTML error page"
-    raise LoxoneProtocolError(message, reason="ll-unparsable")
+    raise LoxoneProtocolError(message, reason=ErrorReason.LL_UNPARSABLE)
 
 
 def ll_value_shape(reply: ParsedReply) -> str:
@@ -363,7 +363,7 @@ def command_word_of_control(control: str) -> str:
     word = _command_word(control)
     if word is None:
         message = "reply control carries no command word to route on"
-        raise LoxoneProtocolError(message, reason="unroutable-control")
+        raise LoxoneProtocolError(message, reason=ErrorReason.UNROUTABLE_CONTROL)
     return word
 
 
@@ -437,7 +437,7 @@ def _parse_envelope(envelope: Mapping[str, Any]) -> LLResponse:
     code = _code_value(envelope, spelling)
     if code is None and not (isinstance(control, str) and control):
         message = "LL envelope carries neither a usable control nor a code"
-        raise LoxoneProtocolError(message, reason="ll-unparsable")
+        raise LoxoneProtocolError(message, reason=ErrorReason.LL_UNPARSABLE)
     text_control = control if isinstance(control, str) else ""
     value = _reply_value(envelope)
     return LLResponse(
@@ -479,7 +479,7 @@ def _code_value(envelope: Mapping[str, Any], spelling: str | None) -> int | None
         except ValueError:
             pass
     message = "LL envelope carries a code that is not a number"
-    raise LoxoneProtocolError(message, reason="ll-unparsable")
+    raise LoxoneProtocolError(message, reason=ErrorReason.LL_UNPARSABLE)
 
 
 def _reply_value(envelope: Mapping[str, Any]) -> ReplyValue:

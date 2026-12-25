@@ -27,7 +27,7 @@ from aioloxone.controls._shared import (
     format_wire_number,
     whole_number_argument,
 )
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
@@ -207,7 +207,7 @@ ALARM_MOVEMENT_ENABLE_ARGUMENT: Final[int] = 1
 
 def _refuse(detail: str) -> LoxoneArgumentError:
     """Build the one refusal this module raises for an out-of-domain argument."""
-    return LoxoneArgumentError(detail, reason="argument_out_of_range")
+    return LoxoneArgumentError(detail, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 def alarm_arm_command(mode: AlarmArmMode | str) -> str:

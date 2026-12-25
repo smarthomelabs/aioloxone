@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 from aioloxone._reading import as_number
 from aioloxone.contract import Command
 from aioloxone.controls._shared import _spellable, format_wire_number, number_argument, whole_number_argument
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.structure.model import Control
 
 if TYPE_CHECKING:
@@ -331,7 +331,7 @@ def command_action(name: str) -> str:
         # so the refusal text names it by sign and digit count instead
         # (review L.5g Major 1, README §Arguments out of range).
         msg = f"AudioZoneV2 has no command named {_spellable(name)}"
-        raise LoxoneArgumentError(msg, reason="no_such_command")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.NO_SUCH_COMMAND)
     return word
 
 

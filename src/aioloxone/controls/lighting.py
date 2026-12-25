@@ -33,7 +33,7 @@ from types import MappingProxyType
 from typing import ClassVar, Final
 
 from aioloxone._reading import parse_json_text
-from aioloxone.errors import LoxoneArgumentError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
@@ -343,10 +343,10 @@ def lcv2_change_mood_command(mood_ids: Iterable[object] | None, mood_id: int | s
 
     if token is None or "/" in token:
         msg = f"{_spellable(mood_id)} is not a mood id"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if mood_ids is not None and token not in {mood for entry in mood_ids if (mood := lcv2_mood_id(entry)) is not None}:
         msg = f"mood {token!r} is not in this controller's mood list"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return f"changeTo/{token}"
 
 
@@ -839,10 +839,10 @@ def lightscene_scene_command_by_name(name: str) -> str:
     """
     if not isinstance(name, str):
         msg = f"a scene name must be text, not {type(name).__name__}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if not name.strip() or "/" in name:
         msg = f"{_spellable(name)} is not a scene name this block can address"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return f"scene/{name.strip()}"
 
 
@@ -1126,10 +1126,10 @@ class LightControllerV2(Control):
         token = lcv2_mood_id(mood_id)
         if not isinstance(name, str):
             msg = f"a mood name must be text, not {type(name).__name__}"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         if token is None or "/" in token or not name.strip() or "/" in name:
             msg = f"cannot learn mood {_spellable(mood_id)} as {_spellable(name)}"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         return f"learn/{token}/{name}"
 
     def command_presence(self, *, enabled: bool) -> str:
@@ -1436,7 +1436,7 @@ class LightsceneRGB(Control):
         if options and segment not in options:
             allowed = ", ".join(options)
             msg = f"scene {scene_number} is not in this block's scene list ({allowed})"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+            raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         return segment
 
     def command_scene(self, scene_number: int) -> str:

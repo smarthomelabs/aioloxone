@@ -30,7 +30,7 @@ from typing import Final, Literal
 from urllib.parse import unquote
 
 from aioloxone._reading import as_count, as_number
-from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.errors import ErrorReason, LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.protocol import ll
 from aioloxone.protocol.crypto import percent_encode_component
 
@@ -216,17 +216,17 @@ def _refuse_malformed_argument(argument: str) -> None:
     if ";" in argument:
         for item in argument.split(";"):
             if not item:
-                raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+                raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
             _refuse_malformed_argument(item)
         return
     if argument.lstrip("+-").lower() in _NON_FINITE_WORDS:
-        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if _NUMERIC_SPELLING.fullmatch(argument):
         if as_number(argument) is None:
-            raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+            raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
         return
     if argument[0] in "0123456789+-" and not _HEX_ID.fullmatch(argument):
-        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
 
 
 def validate_command_path(path: str) -> str:
@@ -279,16 +279,16 @@ def validate_command_path(path: str) -> str:
     """
     message = "the command path is not a well-formed action segment"
     if not path or len(path) > _PATH_MAX_LENGTH:
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if not frozenset(path) <= _PATH_ALLOWED_CHARS:
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     segments = path.split("/")
     if any(segment in {"", ".", ".."} for segment in segments):
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if not _escapes_are_well_formed(path):
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     if any(segment in {".", ".."} for segment in unquote(path).split("/")):
-        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+        raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     for argument in segments[1:]:
         _refuse_malformed_argument(argument)
     return path
@@ -394,11 +394,11 @@ def _permission_slot(permission: object) -> str:
     """
     if isinstance(permission, bool):
         msg = f"a boolean is not a permission: {permission!r}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     whole = as_count(permission)
     if whole is None or whole < 0:
         msg = f"{permission!r} is not a whole permission"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
     return str(whole)
 
 
@@ -796,7 +796,7 @@ def _uuid_segment(segments: tuple[str, ...], position: int) -> str:
 def _unroutable() -> LoxoneProtocolError:
     """Return the error for an echo that addresses no command (§7.4 step 5)."""
     message = "a reply addresses no command"
-    return LoxoneProtocolError(message, reason="unroutable-control")
+    return LoxoneProtocolError(message, reason=ErrorReason.UNROUTABLE_CONTROL)
 
 
 #: The two hyphenated uuid text lengths this protocol prints (§4.3, and the

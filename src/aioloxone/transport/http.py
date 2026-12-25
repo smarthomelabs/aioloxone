@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Final
 import aiohttp
 
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneAuthError,
     LoxoneConnectionError,
     LoxoneError,
@@ -102,8 +103,7 @@ def http_error(status: int, *, html_404: bool = False) -> LoxoneError:
         the server, not a credential fact.
     """
     if html_404:
-        word = "route-unknown"
-        return LoxoneUnsupportedError(word, "the Miniserver does not know this route", reason=word)
+        return LoxoneUnsupportedError(ErrorReason.ROUTE_UNKNOWN, "the Miniserver does not know this route")
     kind = HTTP_STATUS_ERRORS.get(status, LoxoneConnectionError)
     message = f"the Miniserver answered HTTP {status}"
     if kind is LoxoneUserDisabledError:
@@ -145,7 +145,7 @@ class ApiKeyInfo:
 def _probe_unparsable() -> LoxoneConnectionError:
     """Build the probe refusal, which carries no reply bytes (transport §2.7)."""
     message = "the API-key probe answer cannot be read"
-    return LoxoneConnectionError(message, reason="probe-reply-unparsable")
+    return LoxoneConnectionError(message, reason=ErrorReason.PROBE_REPLY_UNPARSABLE)
 
 
 def _optional(document: Mapping[str, Any], key: str, kind: type) -> Any:
@@ -201,9 +201,8 @@ def check_firmware_floor(info: ApiKeyInfo) -> None:
             the message.
     """
     if not meets_minimum_firmware(info.version):
-        feature = "firmware-below-floor"
         message = f"firmware {info.version} is below the supported floor"
-        raise LoxoneUnsupportedError(feature, message)
+        raise LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR, message)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -238,7 +237,7 @@ def decide_tls(scheme: str | None, ssl: object, https_status: int | None) -> Tls
     plain_scheme = typed in {"http", "ws"}
     if (tls_scheme and ssl is False) or (plain_scheme and ssl not in (None, False)):
         message = "the address and the TLS setting contradict each other"
-        raise LoxoneConnectionError(message, reason="url-choice")
+        raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
     if tls_scheme or ssl not in (None, False):
         return TlsDecision(tls=True)
     if plain_scheme or ssl is False:
@@ -341,7 +340,7 @@ class HttpApi:
             raise http_error(reply.code, html_404=True)
         if not isinstance(reply, LLResponse):
             message = "the Miniserver answered without an LL envelope"
-            raise LoxoneProtocolError(message, reason="ll-unparsable")
+            raise LoxoneProtocolError(message, reason=ErrorReason.LL_UNPARSABLE)
         if reply.code != _CODE_OK:
             raise http_error(reply.code)
         return reply, final_url
@@ -365,5 +364,5 @@ class HttpApi:
         reply, _ = await self.get_ll("jdev/sys/getPublicKey")
         if not isinstance(reply.value, str) or not reply.value:
             message = "the public key answer carries no key"
-            raise LoxoneProtocolError(message, reason="public-key-not-spki")
+            raise LoxoneProtocolError(message, reason=ErrorReason.PUBLIC_KEY_NOT_SPKI)
         return reply.value

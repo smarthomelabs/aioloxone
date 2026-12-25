@@ -1270,7 +1270,7 @@ def _live_methods(live: type) -> set[str]:
 #: The names the root ``aioloxone.__all__`` carries beyond the committed
 #: snapshot, each with the ruling that authorises it. §5 allows an additive
 #: change and asks for the delta to be named, so the delta is pinned rather
-#: than left open. Two groups:
+#: than left open.
 #:
 #: * R.3's three — every one a public name of a module the root re-exports, and
 #:   listed in that module's own ``__all__`` in the snapshot, so leaving it off
@@ -1283,6 +1283,7 @@ def _live_methods(live: type) -> set[str]:
 #:   command-path gate ``validate_command_path``. Each is a public name of the
 #:   module that defines it (``aioloxone.transport``, ``aioloxone.controls``)
 #:   and is exported from the root so a consumer imports it one way.
+#: * WP-L.12's ``ErrorReason`` gives consumers names for fixed error reasons.
 #:
 #: The redaction names are **not** here: CG-3 and CG-G10-6 name them as members
 #: of ``aioloxone.redaction``, and ``PERSONAL_FIELDS`` is that module's single
@@ -1297,6 +1298,7 @@ AUTHORED___ALL___DELTA: frozenset[str] = frozenset(
         "AuthFailureLedger",
         "probe",
         "validate_command_path",
+        "ErrorReason",
     }
 )
 

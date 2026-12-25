@@ -70,6 +70,7 @@ from aioloxone.contract import (
     VerifySpec,
 )
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneError,
@@ -422,7 +423,7 @@ class FakeClient:
         if refused is not None:
             self._spend(Fault.REFUSE_CONNECTIONS)
             message = "the fake device refused the connection"
-            raise LoxoneConnectionError(message, reason="network")
+            raise LoxoneConnectionError(message, reason=ErrorReason.NETWORK)
         self._applied = self._parsed
         self._index_controls()
         self._probed = True  # the probe is the request the attempt opens with (transport §3.1)
@@ -541,9 +542,8 @@ class FakeClient:
         self._refuse_without_a_pass()
         control = self._controls.get(cmd.uuid)
         if control is not None and control.is_secured:
-            feature = "secured-control"
             message = "a secured control is written through secured_command()"
-            raise LoxoneUnsupportedError(feature, message, reason=feature)
+            raise LoxoneUnsupportedError(ErrorReason.SECURED_CONTROL, message)
         self._check_writable(control)
         return await self._write(cmd, secured=False)
 
@@ -593,9 +593,8 @@ class FakeClient:
         self._fire_http_status(path)
         entry = self._files.get(path.strip("/").lower())
         if entry is None:
-            word = "route-unknown"
             message = "the Miniserver does not know this route"
-            raise LoxoneUnsupportedError(word, message, reason=word)
+            raise LoxoneUnsupportedError(ErrorReason.ROUTE_UNKNOWN, message)
         return entry
 
     async def sys_info(self) -> str:
@@ -620,7 +619,7 @@ class FakeClient:
         current = self._states.get(lock_uuid) if lock_uuid else None
         lock = parse_lock(current.value) if current is not None else UNLOCKED
         if not is_writable(control, lock):
-            raise LoxoneLockedError("jLocked" if lock.is_locked else "read-only")
+            raise LoxoneLockedError(ErrorReason.J_LOCKED if lock.is_locked else ErrorReason.READ_ONLY)
 
     async def _write(self, cmd: Command, *, secured: bool) -> CommandResult:
         """Record the write, apply an echo rule, and answer what the device would answer (§5.1-§5.2)."""
@@ -1039,7 +1038,7 @@ class FakeClient:
         if self._faults.get(Fault.STALL) is not None or self._faults.get(Fault.NO_REPLIES) is not None:
             await asyncio.sleep(self._command_timeout)
             message = "the fake device answered nothing"
-            raise LoxoneTimeoutError(message, reason="watchdog")
+            raise LoxoneTimeoutError(message, reason=ErrorReason.WATCHDOG)
         delayed = self._faults.get(Fault.REPLY_DELAY)
         if delayed is not None:
             await asyncio.sleep(float(delayed.params["seconds"]))

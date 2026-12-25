@@ -37,10 +37,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 from aioloxone.contract import TokenChanged, TokenData
 from aioloxone.errors import (
+    ErrorReason,
     LoxoneAuthError,
     LoxoneConnectionError,
     LoxoneError,
@@ -108,7 +109,7 @@ _ZERO: Final[timedelta] = timedelta(0)
 
 #: The close codes that are fatal and never retried (§8.1, AGENTS.md hard rule).
 #: Retrying ``4003`` extends the lockout; ``4006`` is a disabled user.
-_FATAL_CLOSE_CODES: Final[dict[int, str]] = {4003: "user-blocked", 4006: "user-disabled"}
+_FATAL_CLOSE_CODES: Final[dict[int, ErrorReason]] = {4003: ErrorReason.USER_BLOCKED, 4006: ErrorReason.USER_DISABLED}
 
 #: ``Code 200`` means success, and proves nothing about the actuator or the
 #: command's effect [O] - it is read here only to route a reply, never to confirm
@@ -411,7 +412,7 @@ def parse_key_salt(reply: LLResponse) -> KeySalt:
 def _unusable_challenge() -> LoxoneProtocolError:
     """Return the error for a challenge reply that carries no key and salt."""
     message = "a key challenge reply carries no usable key and salt"
-    return LoxoneProtocolError(message, reason="salt-unusable")
+    return LoxoneProtocolError(message, reason=ErrorReason.SALT_UNUSABLE)
 
 
 #: One base64url segment of a JWT text (protocol spec §6.4: the bare token reply
@@ -757,7 +758,7 @@ class AuthMachine:
         if self._state is AuthState.REFRESHING:
             return self._refresh_failed(code=None, now=now)
         if self._state in _WAITING_STATES:
-            return self._fail_pass(LoxoneTimeoutError(reason="timeout"))
+            return self._fail_pass(LoxoneTimeoutError(reason=ErrorReason.TIMEOUT))
         return self._note("input-in-wrong-state")
 
     def request_check(self, now: datetime) -> list[Action]:
@@ -833,16 +834,16 @@ class AuthMachine:
             self._public_key_failures += 1
             error: LoxoneError = LoxoneConnectionError(
                 "a key exchange was refused; the Miniserver public key is the suspect",
-                reason="public-key-stale",
+                reason=ErrorReason.PUBLIC_KEY_STALE,
                 code=code,
             )
             return self._fail_pass(error)
-        return self._fail_pass(LoxoneConnectionError(reason="keyexchange-rejected", code=code))
+        return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.KEYEXCHANGE_REJECTED, code=code))
 
     def _token_key_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
         """Issue the command the fresh key was fetched for (§4.4a, ``token-key.200-*``)."""
         if code != _CODE_OK:
-            return self._fail_pass(LoxoneConnectionError(reason="key-request-rejected", code=code))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.KEY_REQUEST_REJECTED, code=code))
         key = _key_from_value(reply)
         if key is None or not _is_hex(key):
             # Same reading as a ``getkey2`` challenge that carries no decodable key
@@ -857,7 +858,7 @@ class AuthMachine:
             # without a token: every key request is issued for a purpose that needs
             # one. Kept because the transport hands this method a reply it did not
             # ask for, and a command with no token to hash would travel anyway.
-            return self._fail_pass(LoxoneConnectionError(reason="token-command-refused"))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.TOKEN_COMMAND_REFUSED))
         purpose = self._purpose or _PRE_AUTH_PURPOSE
         word = _PURPOSE_COMMAND[purpose]
         command = _PURPOSE_BUILDER[purpose](crypto.hmac_hex(token.hash_alg, key, token.token), self._encoded_user())
@@ -879,7 +880,7 @@ class AuthMachine:
         if failure is not None:
             return failure
         if code != _CODE_OK:
-            return self._fail_pass(LoxoneConnectionError(reason="token-command-refused", code=code))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.TOKEN_COMMAND_REFUSED, code=code))
         value = reply.value if isinstance(reply, LLResponse) else None
         word = _PURPOSE_COMMAND.get(self._purpose or _PRE_AUTH_PURPOSE, "")
         renewing = self._purpose == _PRE_AUTH_PURPOSE
@@ -934,7 +935,7 @@ class AuthMachine:
         """Hash with the challenge and send ``getjwt`` (§3.2, ``get-key.200``)."""
         del now  # the login chain of §3.2 reads no instant
         if code != _CODE_OK:
-            return self._fail_pass(LoxoneConnectionError(reason="key-request-rejected", code=code))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.KEY_REQUEST_REJECTED, code=code))
         if not isinstance(reply, LLResponse):  # pragma: no cover - §7.4 routes by the
             # control echo, and only an LL reply has one: a bare-JSON reply is read as
             # ``authwithtoken`` and never reaches this row. The challenge has to come
@@ -978,16 +979,16 @@ class AuthMachine:
         if code == _CODE_UNAUTHORIZED:
             # A 401 during a password login is the password itself: the password
             # error, never the token error (§4.7, §3.4's mis-cased-user trap).
-            return self._fail_pass(LoxoneInvalidCredentialsError(reason="credentials-rejected", code=code))
+            return self._fail_pass(LoxoneInvalidCredentialsError(reason=ErrorReason.CREDENTIALS_REJECTED, code=code))
         if code == _CODE_FORBIDDEN:
-            return self._fail_pass(LoxoneAuthError(reason="token-rights-denied", code=code))
+            return self._fail_pass(LoxoneAuthError(reason=ErrorReason.TOKEN_RIGHTS_DENIED, code=code))
         if code == _CODE_AUTH_DEADLINE:
-            return self._fail_pass(LoxoneConnectionError(reason="auth-deadline", code=code))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.AUTH_DEADLINE, code=code))
         if code != _CODE_OK:
-            return self._fail_pass(LoxoneConnectionError(reason="token-acquisition-refused", code=code))
+            return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.TOKEN_ACQUISITION_REFUSED, code=code))
         value = reply.value if isinstance(reply, LLResponse) else None
         if not isinstance(value, Mapping) or not value.get("token"):
-            return self._fail_pass(LoxoneProtocolError(reason="salt-unusable"))
+            return self._fail_pass(LoxoneProtocolError(reason=ErrorReason.SALT_UNUSABLE))
         self._store_new_token(value, now=now)
         self._purpose = None
         self._schedule_refresh(now)
@@ -1034,12 +1035,12 @@ class AuthMachine:
             # A user fact, not a token fact: the token is kept (dropping helps
             # nobody), the pass is over, never retried, and the mapping is
             # identical to close 4006 (T-31, §8.4).
-            return self._fail_pass(LoxoneUserDisabledError(reason="user-disabled", code=code))
+            return self._fail_pass(LoxoneUserDisabledError(reason=ErrorReason.USER_DISABLED, code=code))
         return None
 
     def _drop_token_and_login(self, code: int) -> list[Action]:
         """Drop a dead token locally — never kill — and start the one login (§4.7)."""
-        self._recorded_error = LoxoneTokenError(reason="token-invalid", code=code)
+        self._recorded_error = LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID, code=code)
         self._token = None
         self._next_refresh = None
         self._password_logins += 1
@@ -1061,7 +1062,7 @@ class AuthMachine:
         if reason is not None:
             error: LoxoneError = (
                 LoxoneUserBlockedError(reason=reason, code=code)
-                if reason == "user-blocked"
+                if reason == ErrorReason.USER_BLOCKED
                 else LoxoneUserDisabledError(reason=reason, code=code)
             )
             return self._fail_pass(error)
@@ -1078,7 +1079,7 @@ class AuthMachine:
         # The token is kept in every non-fatal close (§4.10's ``*.close`` rows); a
         # close during a refresh additionally counts one failure (§4.6).
         if not counting or not self._refresh_exhausted():
-            return [Fail(error=LoxoneConnectionError(reason="connection-lost", close_code=code))]
+            return [Fail(error=LoxoneConnectionError(reason=ErrorReason.CONNECTION_LOST, close_code=code))]
         # The close ended the third counted attempt, so row
         # ``refreshing.failures-exhausted`` outranks ``refreshing.fail-close``: §4.6
         # counts a close exactly as it counts a timeout or a refused code, and after
@@ -1086,7 +1087,7 @@ class AuthMachine:
         # still kept. The reason is the exhausted one, not ``connection-lost``,
         # because the transport maps the exhausted word to ``RECONNECTING`` (T-70).
         self._state = AuthState.FAILED
-        return [Fail(error=LoxoneConnectionError(reason="token-refresh-failed", close_code=code))]
+        return [Fail(error=LoxoneConnectionError(reason=ErrorReason.TOKEN_REFRESH_FAILED, close_code=code))]
 
     def _refresh_failed(self, *, code: int | None, now: datetime) -> list[Action]:
         """Count one refresh failure; exhaust the limit or wait for the next point.
@@ -1114,7 +1115,7 @@ class AuthMachine:
             return self._enter_authenticated()
         self._state = AuthState.FAILED
         self._purpose = None
-        return [Fail(error=LoxoneConnectionError(reason="token-refresh-failed", code=code))]
+        return [Fail(error=LoxoneConnectionError(reason=ErrorReason.TOKEN_REFRESH_FAILED, code=code))]
 
     def _refresh_exhausted(self) -> bool:
         """Return whether the counted refresh failures have reached the §4.6 limit."""
@@ -1276,7 +1277,7 @@ class AuthMachine:
             f"firmware {text} cannot acquire a token over this websocket; "
             f"{'.'.join(str(part) for part in floor)} is the floor"
         )
-        return LoxoneUnsupportedError("firmware-below-floor", message)
+        return LoxoneUnsupportedError(ErrorReason.FIRMWARE_BELOW_FLOOR, message)
 
     def _encoded_user(self) -> str:
         """Return this user name as a path argument — encoded exactly once (§3.5)."""
@@ -1397,7 +1398,7 @@ class SecuredCommandExpired:
     """
 
     request: SecuredRequest
-    reason: str
+    reason: ErrorReason | Literal["expired"]
 
 
 type SecuredOutcome = Send | SecuredCommandExpired
@@ -1465,11 +1466,11 @@ class SecuredCommandQueue:
         if now - request.created >= self._timeout:
             return [SecuredCommandExpired(request=request, reason="expired")]
         if reply.code != _CODE_OK:
-            return [SecuredCommandExpired(request=request, reason="salt-rejected")]
+            return [SecuredCommandExpired(request=request, reason=ErrorReason.SALT_REJECTED)]
         try:
             challenge = parse_key_salt(reply)
         except (LoxoneProtocolError, LoxoneAuthError):
-            return [SecuredCommandExpired(request=request, reason="salt-unusable")]
+            return [SecuredCommandExpired(request=request, reason=ErrorReason.SALT_UNUSABLE)]
         visu_hash = crypto.user_password_hash(challenge.hash_alg, request.code, challenge.salt)
         secured_hash = crypto.hmac_hex(challenge.hash_alg, challenge.key, visu_hash)
         command = command_builders.ios(secured_hash, request.uuid, request.action)
