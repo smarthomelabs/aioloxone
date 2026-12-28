@@ -4,7 +4,7 @@ Async, typed Python client library for the Loxone Miniserver (Gen 1, Gen 2,
 Go, Compact): framing, authentication, a push API over the websocket, a typed
 structure model, and the client session your application owns.
 
-## What is in 0.2.0
+## What is in 0.3.0
 
 The library, end to end: the sans-I/O protocol layer, the transport over your own
 `aiohttp.ClientSession` (supervisor, backoff, keepalive watchdog, close-code

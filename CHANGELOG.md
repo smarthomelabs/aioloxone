@@ -6,7 +6,7 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 (`A.4`) point at `docs/rework/prompts/`, and `F#<n>` / `LC-…` ids at
 `LIVE-CHECKS.md`.
 
-## Unreleased
+## 0.3.0 - 2026-12-28
 
 ### Added
 
