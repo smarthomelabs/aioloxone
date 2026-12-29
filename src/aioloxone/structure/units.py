@@ -49,7 +49,9 @@ __all__ = ["FormatInfo", "TemperatureUnit", "clean_unit", "parse_format", "rende
 # Config was observed to write, and harmless because classification never
 # executes a format.  ``%%`` is handled by the scanner, not the pattern, so it
 # can be skipped without ending the scan (vector CR-30).
-_SPEC_RE = re.compile(r"%[-+ 0#]*(?:\d+|\*)?(?:\.(?:\d*|\*))?(?:hh|ll|h|l|L|j|z|t|w|I32|I64|I)?[cCdiousxXeEfgGaAnpCSZ]")
+_SPEC_RE = re.compile(
+    r"%[-+ 0#]*(?:\d{1,2}|\*)?(?:\.(?:\d{0,2}|\*))?(?:hh|ll|h|l|L|j|z|t|w|I32|I64|I)?[cCdiousxXeEfgGaAnpCSZ]"
+)
 
 # SR-5.2 [R + policy]: a template token is "<" plus any run of characters
 # other than "<" and ">" plus ">".
@@ -58,7 +60,12 @@ _TOKEN_RE = re.compile(r"<[^<>]*>")
 # SR-5.2 (WP-G.13 T-44): the closed value-placeholder set.  "<v.t>", "<v.u>",
 # "<v.pr>", "<v1>", "<vn>" and namespaced tokens are template syntax, never
 # slots, so they cannot make a format numeric or carry precision.
-_PLACEHOLDER_RE = re.compile(r"<v(?:\.\d+)?>")
+_PLACEHOLDER_RE = re.compile(r"<v(?:\.\d{1,2})?>")
+
+#: [P] Display-side budgets from SECFIX-L4 SL-10. The format scanner never
+#: sees a longer string, and no rendering helper returns more output.
+_MAX_FORMAT_LENGTH: Final[int] = 256
+_MAX_OUTPUT_LENGTH: Final[int] = 1024
 
 #: The digit run that is a precision, at the start of whatever follows the dot.
 _DIGITS_RE = re.compile(r"\d+")
@@ -228,6 +235,9 @@ def _raw_unit(lox_format: str) -> str:
     cannot feed the decision its own answer (WP-F.9 S-48), and SR-5.7 step 4's
     "carries a unit" test is this text being non-empty.
     """
+    if len(lox_format) > _MAX_FORMAT_LENGTH:
+        text = _TOKEN_RE.sub("", lox_format[:_MAX_FORMAT_LENGTH])
+        return text.replace("%%", "%").strip()
     text = _TOKEN_RE.sub("", lox_format)
     specifier = _first_specifier(text)
     if specifier is not None:
@@ -247,6 +257,8 @@ def parse_format(lox_format: str) -> FormatInfo:
         back as its own unit text with kind ``none`` (SR-5.3, vector
         ``SR53-11``).
     """
+    if len(lox_format) > _MAX_FORMAT_LENGTH:
+        return FormatInfo(unit=clean_unit(lox_format), precision=None, kind=_ConversionKind.NONE)
     specifier, placeholder = _first_slot(lox_format)
     return FormatInfo(
         unit=clean_unit(lox_format),
@@ -273,7 +285,7 @@ def clean_unit(lox_format: str, temperature_unit: str = TemperatureUnit.CELSIUS)
     Returns:
         The unit text, ``""`` when the format carries none.
     """
-    return _BARE_DEGREE_RE.sub(temperature_unit, _raw_unit(lox_format))
+    return _BARE_DEGREE_RE.sub(temperature_unit, _raw_unit(lox_format))[:_MAX_OUTPUT_LENGTH]
 
 
 def temperature_unit(ms_info: MsInfo | None, lox_format: str | None) -> TemperatureUnit:
@@ -340,7 +352,10 @@ def render_value(
     Returns:
         The display text.
     """
-    specifier, placeholder = _first_slot(lox_format)
+    too_long = len(lox_format) > _MAX_FORMAT_LENGTH
+    if too_long:
+        lox_format = lox_format[:_MAX_FORMAT_LENGTH]
+    specifier, placeholder = (None, None) if too_long else _first_slot(lox_format)
     kind = _slot_kind(specifier, placeholder)
     precision = _slot_precision(specifier, placeholder)
     if specifier is not None:
@@ -377,13 +392,15 @@ def render_value(
             index += 1
     keep_literal()
     text = "".join(parts)
-    return text if _raw_unit(lox_format) else f"{text}{unit}"
+    if _raw_unit(lox_format):
+        return text[:_MAX_OUTPUT_LENGTH]
+    return (text + unit[:_MAX_OUTPUT_LENGTH])[:_MAX_OUTPUT_LENGTH]
 
 
 def _format_number(value: object, specifier: str, kind: _ConversionKind, precision: int | None) -> str:
     """Format ``value`` for one conversion specifier (SR-5.5, SR-5.7, SR-5.8)."""
     if kind is _ConversionKind.TEXT:
-        return "" if value is None else str(value)  # SR-5.7 step 2: verbatim, never coerced
+        return ("" if value is None else str(value))[:_MAX_OUTPUT_LENGTH]  # SR-5.7 step 2
     number = _as_float(value)
     if number is None:
         return ""  # SR-5.7 step 2: a non-number under a numeric conversion renders empty
@@ -435,7 +452,7 @@ def _printf(specifier: str, value: float) -> str:
     expectation the vectors derived from ``printf(1)`` under ``LC_ALL=C``.
     """
     try:
-        return specifier % value
+        return (specifier % value)[:_MAX_OUTPUT_LENGTH]
     except (TypeError, ValueError):
         return ""  # a spec this helper cannot execute renders empty (SR-5.7 step 2)
 
@@ -464,5 +481,8 @@ def _as_float(value: object) -> float | None:
     """
     reading = instant_number(value)
     if reading is not None:
-        return float(reading)
+        try:
+            return float(reading)
+        except (ValueError, OverflowError):
+            return None
     return _NON_FINITE_VALUES.get(value) if isinstance(value, str) else None

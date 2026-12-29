@@ -915,6 +915,12 @@ bash's builtin errors (`invalid number`), while the zsh builtin truncates
 like C and prints `7` — awk matches C and is what the rule follows.
 Commands in `docs/rework/reports/WP-F.9.md`.
 
+**Display budgets [P]:** a format longer than 256 characters is treated as
+literal text and truncated to that length. A conversion width or precision
+with more than two digits is not a specifier and therefore has no value slot.
+Rendered output is truncated to 1,024 characters. These limits bound the
+consumer-facing display path without changing the wire format [P].
+
 ### 5.3 Temperature unit decision
 
 Whole whitespace-separated **unit tokens** of the **raw** unit text —
