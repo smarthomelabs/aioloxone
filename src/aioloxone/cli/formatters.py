@@ -47,6 +47,12 @@ OutputFormat = Literal["json", "text"]
 _NO_ROOM: Final[str] = "(no room)"
 
 
+def _display_text(value: object) -> str:
+    """Return display text with every non-printable character escaped [P]."""
+    text = value if isinstance(value, str) else str(value)
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+
+
 def shown_value(structure: Structure, uuid: str, value: object) -> object:
     """Return ``value`` as it may be shown: a credential state's value is redacted.
 
@@ -125,7 +131,7 @@ def state_line(structure: Structure, uuid: str, state: StateValue, fmt: OutputFo
             {"type": "state", "uuid": uuid, "value": value, "ts": state.ts.isoformat()},
             ensure_ascii=False,
         )
-    return f"{state.ts.strftime('%H:%M:%S')}  {_label(structure, uuid)} = {value}"
+    return f"{state.ts.strftime('%H:%M:%S')}  {_display_text(_label(structure, uuid))} = {_display_text(value)}"
 
 
 def event_line(structure: Structure, event: SessionEvent, fmt: OutputFormat) -> str:
@@ -150,10 +156,10 @@ def event_line(structure: Structure, event: SessionEvent, fmt: OutputFormat) -> 
         return json.dumps(payload, ensure_ascii=False)
     kind = payload.pop("type", "event")
     if isinstance(event, TextStateEvent | DaytimerEvent | WeatherEvent):
-        label = _label(structure, event.uuid)
+        label = _display_text(_label(structure, event.uuid))
         payload.pop("uuid", None)
         detail = payload.get("text") if isinstance(event, TextStateEvent) else json.dumps(payload, ensure_ascii=False)
-        return f"{kind}  {label} = {detail}"
+        return f"{kind}  {label} = {_display_text(detail)}"
     return f"{kind}  {json.dumps(payload, ensure_ascii=False)}"
 
 
@@ -231,7 +237,7 @@ def render_tree(tree: list[dict[str, Any]], fmt: OutputFormat) -> str:
         return json.dumps(tree, ensure_ascii=False, indent=2)
     lines: list[str] = []
     for room in tree:
-        lines.append(room["room"])
+        lines.append(_display_text(room["room"]))
         for control in room["controls"]:
             lines.extend(_control_lines(control, depth=1))
     return "\n".join(lines)
@@ -239,8 +245,10 @@ def render_tree(tree: list[dict[str, Any]], fmt: OutputFormat) -> str:
 
 def _control_lines(control: dict[str, Any], *, depth: int) -> list[str]:
     indent = "  " * depth
-    lines = [f"{indent}{control['name'] or control['uuid']} [{control['type']}]"]
-    lines.extend(f"{indent}  {state['name']} = {state['value']}" for state in control["states"])
+    lines = [f"{indent}{_display_text(control['name'] or control['uuid'])} [{_display_text(control['type'])}]"]
+    lines.extend(
+        f"{indent}  {_display_text(state['name'])} = {_display_text(state['value'])}" for state in control["states"]
+    )
     for sub in control.get("sub_controls", []):
         lines.extend(_control_lines(sub, depth=depth + 1))
     return lines
@@ -277,6 +285,6 @@ def render_info(info: Mapping[str, Any], fmt: OutputFormat) -> str:
     """Render :func:`info_block` as aligned text or as one JSON document."""
     if fmt == "json":
         return json.dumps(info, ensure_ascii=False, indent=2)
-    lines = [f"{key:<28}{value}" for key, value in info.items() if key != "ms_info"]
-    lines.extend(f"ms_info.{key:<20}{value}" for key, value in info["ms_info"].items())
+    lines = [f"{key:<28}{_display_text(value)}" for key, value in info.items() if key != "ms_info"]
+    lines.extend(f"ms_info.{key:<20}{_display_text(value)}" for key, value in info["ms_info"].items())
     return "\n".join(lines)

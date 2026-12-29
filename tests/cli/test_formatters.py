@@ -39,6 +39,38 @@ def test_a_credential_state_line_never_shows_its_value(structure: Structure, fmt
     assert REDACTION_MARKER in line
 
 
+def test_text_formats_escape_non_printable_device_text(structure: Structure) -> None:
+    """[P] Terminal text cannot forge lines or emit device control sequences."""
+    uuid = structure.all_controls[NFC_UUID].states["codeDate"]
+    state = StateValue(value="first\n\x1b[31msecond", ts=TS)
+    line = formatters.state_line(structure, uuid, state, "text")
+    assert "\\n" in line
+    assert "\\x1b" in line
+    assert "\x1b" not in line
+
+    event = TextStateEvent(uuid=uuid, icon_uuid=uuid, text="hello\n\x1b")
+    event_text = formatters.event_line(structure, event, "text")
+    assert "hello\\n\\x1b" in event_text
+    assert "\x1b" not in event_text
+
+    control_uuid = "0b0c0d0e-0f10-1112-1314151617181901"
+    state_uuid = "0b0c0d0e-0f10-1112-1314151617181903"
+    small = parse_structure(
+        {
+            "controls": {
+                control_uuid: {
+                    "name": "Control\n\x1b",
+                    "type": "Switch",
+                    "states": {"active": state_uuid},
+                }
+            }
+        }
+    )
+    rendered = formatters.render_tree(formatters.control_tree(small, {state_uuid: "value\n\x1b"}), "text")
+    assert "Control\\n\\x1b" in rendered
+    assert "value\\n\\x1b" in rendered
+
+
 def test_an_ordinary_state_line_in_both_formats(structure: Structure) -> None:
     control = structure.all_controls[NFC_UUID]
     uuid = control.states["codeDate"]
