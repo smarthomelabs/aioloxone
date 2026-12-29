@@ -128,6 +128,11 @@ _LOGGABLE_ROUTE_SEGMENTS: Final[frozenset[str]] = frozenset({"jdev", "dev", "sps
 #: (auth.md §7.4a): behind ``io`` directly, behind ``ios`` after the hash.
 _UUID_ARGUMENT: Final[dict[str, int]] = {"io": 0, "ios": 1}
 
+#: The two uuid spellings a log line may print (§4.3): 8-4-4-4-12 and Loxone's
+#: 8-4-4-16. Routing reads a uuid more loosely (:func:`_is_uuid_text`), which is
+#: harmless there; publishing one is not.
+_UUID_GROUPING: Final[re.Pattern[str]] = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}")
+
 
 #: The length ceiling of one raw action segment (an implementation bound of
 #: :func:`validate_command_path`'s "well-formed" rule; every documented command
@@ -678,8 +683,10 @@ def command_for_log(command: str) -> str:
 
     An allow-list, so an argument nobody thought of is hidden rather than
     printed. What survives is the route prefix, a known command word, the uuid
-    of an ``io``/``ios`` command when it is spelled as one, and the fixed
-    ``securedDetails`` action. Everything else is masked: hashes, tokens, salts
+    of an ``io``/``ios`` command in one of its two documented groupings, and the
+    fixed ``securedDetails`` action. An ``ios`` echo whose hash slot holds a uuid
+    omitted the hash (:func:`_ios_uuid`), so the segment behind it is the action
+    and is masked with the rest. Everything else is masked: hashes, tokens, salts
     and cipher payloads (§9.1), the client identity (§4.3 "not logged either"),
     the user name, and the action of a control command, which can be free text.
 
@@ -697,7 +704,12 @@ def command_for_log(command: str) -> str:
     out.append(route.segments[route.word_index])
     arguments = route.segments[route.word_index + 1 :]
     slot = _UUID_ARGUMENT.get(route.word)
-    if slot is not None and slot < len(arguments) and _is_uuid_text(arguments[slot]):
+    if (
+        slot is not None
+        and slot < len(arguments)
+        and _UUID_GROUPING.fullmatch(arguments[slot])
+        and not any(_is_uuid_text(argument) for argument in arguments[:slot])
+    ):
         out += [_REDACTED] * slot
         out.append(arguments[slot])
         arguments = arguments[slot + 1 :]

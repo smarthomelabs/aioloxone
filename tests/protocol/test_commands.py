@@ -425,11 +425,25 @@ def test_command_for_log_prints_the_route_and_the_uuid_only() -> None:
         assert command_for_log(command) == masked
 
 
+OTHER_UUID = "b2000000-0000-0000-ffff000000000002"
+
+
+@pytest.mark.parametrize("uuid", [OTHER_UUID, OTHER_UUID.upper(), "b2000000-0000-0000-ffff-000000000002"])
+def test_command_for_log_prints_both_documented_uuid_groupings(uuid: str) -> None:
+    """§4.3: 8-4-4-16 and 8-4-4-4-12 are the two spellings, in either case."""
+    assert command_for_log(io(uuid, "On")) == f"jdev/sps/io/{uuid}/***"
+    assert command_for_log(ios("VISU-HASH", uuid, "On")) == f"jdev/sps/ios/***/{uuid}/***"
+
+
 @pytest.mark.parametrize(
     ("command", "masked"),
     [
         ("jdev/sps/io/Jan Peeters/On", "jdev/sps/io/***"),  # the uuid slot holds no uuid
         (f"jdev/sps/ios/{UUID}/On", "jdev/sps/ios/***"),  # the hash slot is masked, whatever it holds
+        (f"dev/sps/ios/{UUID}/{OTHER_UUID}", "dev/sps/ios/***"),  # no hash: the second uuid may be the action
+        (f"dev/sps/ios/---{'a' * 32}/{UUID}/On", "dev/sps/ios/***"),  # what routing takes for a uuid is no hash
+        (f"dev/sps/io/---{'a' * 32}/On", "dev/sps/io/***"),  # 32 digits and three hyphens, but not a uuid's grouping
+        (f"dev/sps/ios/HASH/---{'a' * 32}/On", "dev/sps/ios/***"),
         ("jdev/sps/io", "jdev/sps/io"),
         ("jdev/sys/somethingnew/Jan Peeters", "***"),
         ("Jan Peeters", "***"),

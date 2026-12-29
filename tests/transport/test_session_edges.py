@@ -29,6 +29,7 @@ from aioloxone.contract import (
     WeatherEvent,
 )
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
+from aioloxone.protocol.commands import correlation_key
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
 from aioloxone.protocol.tables import DaytimerTableEntry, WeatherTableEntry
@@ -367,6 +368,11 @@ def test_reply_helpers() -> None:
     assert _describe(named) == "*** code 200"  # an unknown word is the device's own text (§9.2)
     routed = LLResponse(control="dev/sps/io/Jan Peeters/On", code=404, value="", dialect=Dialect.UPPER_CODE_STRING)
     assert _describe(routed) == "dev/sps/io/*** code 404"
+    # A reply without its hash slot, and one whose slot is no uuid's grouping: routed as before, never printed (§9.1).
+    for slots in (f"{SECURED_ACTION_UUID}/{SWITCH_ACTION_UUID}", f"HASH/---{'a' * 32}/On"):
+        echo = LLResponse(control=f"dev/sps/ios/{slots}", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)
+        assert correlation_key(echo.control) in {f"ios:{SWITCH_ACTION_UUID}", f"ios:---{'a' * 32}"}
+        assert _describe(echo) == "dev/sps/ios/*** code 200"
 
 
 def test_pass_error_prefers_a_close_code_and_flattens_groups() -> None:
