@@ -373,8 +373,11 @@ def message_center_summary(entries: Iterable[MessageEntry]) -> MessageCenterSumm
     return MessageCenterSummary(counts=counts, max_severity=max_severity)
 
 
-# [P] Mask the hardware slot in device and RFC spellings before hashing (SI-2).
-_ENTRY_HARDWARE: Final = re.compile(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-?)[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
+# [P] Mask the hardware slot in device, RFC and dashless spellings before hashing (SI-2).
+_ENTRY_HARDWARE: Final = re.compile(
+    r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-?|(?<![0-9a-f])[0-9a-f]{20})[0-9a-f]{12}(?![0-9a-f])",
+    re.IGNORECASE,
+)
 
 
 def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:

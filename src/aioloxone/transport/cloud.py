@@ -247,11 +247,10 @@ def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMA
 
 
 def apply_redirect_target(final_url: str) -> DialTarget:
-    """Adopt the final URL's scheme, host and port **verbatim** (transport §2.5).
+    """Extract the URL's scheme, host and port for origin checks [P, transport §2.5].
 
-    The path (``/jdev/cfg/apiKey``) is dropped and nothing is rebuilt: the TLS
-    hostname rebuild is the separate later step :func:`tls_dial_target`
-    [I — **F#11**; the adoption itself stays unverified until it runs].
+    The caller rejects a changed origin. The TLS hostname rebuild is a
+    separate step in :func:`tls_dial_target` (§2.6).
     """
     parsed = parse_url(final_url)
     return DialTarget(scheme=parsed.scheme, host=parsed.host, port=parsed.port)

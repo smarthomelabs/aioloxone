@@ -134,3 +134,45 @@ Per the brief, the orchestrator owns commits, normal TCP tests, full pytest,
 the coverage gate, prek and CI. The clean-room boundary excludes the
 reference comparison. No protected patches or dependencies. No commits,
 hardware contact, network requests or external submissions.
+
+## Round 2
+
+STEP 1 READY: [P] A token forgotten during key exchange ends a token-only
+pass with `token-invalid`. The challenge handler also checks for a password
+before hashing (auth §4.7).
+Non-vacuous: reverting the guards fails
+`test_token_forgotten_during_key_exchange_never_starts_password_login` and
+`test_token_only_rejects_an_unexpected_password_challenge`.
+
+STEP 2 READY: [P] Mask dashless 32-hex UUIDs too (controls/system §Message
+Center). The numeric namespace assertion now uses an independent digest.
+Non-vacuous: reverting the dashless mask fails
+`test_issue_id_masks_hardware_before_hashing` for that spelling.
+
+STEP 3 READY: [P] F#11 is superseded by origin refusal (transport §§2.5–2.6).
+The spec and helper docstring now agree with
+`test_a_changed_probe_origin_cannot_be_adopted`.
+
+STEP 4 READY: [P] Retain and document `_Handshake`. A preflight cannot
+guarantee the upgrade response and a socket check is too late to prevent
+another request. The uv cache lacked aiohttp 3.11, so the floor remains
+unverified. Cached 3.13.2, 3.13.3, 3.13.5, 3.14.3, 3.14.4 and 3.14.5
+all use `request`, `_loop` and `_ws_response_class` in `_ws_connect`
+without passing `allow_redirects`. All seven TLS redirect tests passed
+on 3.13.2 and 3.14.5. Breaking the response factory lookup failed
+`test_websocket_handshake_aiohttp_contract`. All mutations were restored.
+
+```text
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+209 files already formatted
+uv run --frozen mypy
+Success: no issues found in 208 source files
+uv run --frozen pytest -p no:cacheprovider -p l3_pairs -q --tb=no --show-capture=no tests/protocol tests/controls/test_system.py tests/transport -k 'not unreachable_port and not unreachable_device'
+1542 passed, 4 deselected in 45.92s
+```
+
+`git diff --check` exited 0. The temporary offline socket-pair plugin was
+removed. The four TCP bind cases, full suite, coverage gate, prek and
+commits remain with the orchestrator. No reference comparison or downloads.

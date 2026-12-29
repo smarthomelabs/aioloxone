@@ -208,9 +208,13 @@ type FrameHandler = Callable[[bytes | str], Awaitable[None]]
 class _Handshake:
     """Bind aiohttp's upgrade to one non-redirecting request [P, §2.6].
 
-    aiohttp 3.x exposes no redirect option on ws_connect. Its handshake
-    uses request(), the event loop and the websocket response factory.
-    Delegate those to the caller without changing a shared session.
+    Public ``ws_connect`` has no redirect switch. A preflight cannot bind the
+    upgrade's response, and inspecting the socket would allow a second request.
+    Run ``ClientSession._ws_connect`` with redirects disabled on the actual
+    ``request`` without modifying the caller's shared session.
+
+    Recheck ``_ws_connect``, ``_loop``, ``_ws_response_class`` and the call to
+    ``request`` on aiohttp upgrades (checked on 3.13.2 and 3.14.5).
     """
 
     def __init__(self, session: aiohttp.ClientSession) -> None:

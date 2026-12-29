@@ -175,32 +175,14 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
   aiohttp channel is **LC-A.6-2**.
 - **Result:** open
 
-### F#11. Cloud DNS redirect keeps the scheme — owned by A.6
+### F#11. Cloud DNS redirect keeps the scheme — superseded
 
-- **Helper:** `apply_redirect_target` — the single place the session adopts
-  the final URL's scheme/host/port after redirects
-  (`docs/spec/transport.md` §2.5; address parsing §2.1).
-- **The doubt:** [I] when using `https://dns.loxonecloud.com/<serial>`, the
-  redirect must keep the original scheme. The failure this entry guards is
-  dialling `wss://` against a plain-HTTP endpoint after the redirect; which
-  scheme each redirect form really hands back has never been recorded here
-  (Loxone's own client dials the cloud entry point over plain HTTP and
-  switches to `wss` only when the probe reports TLS [X]).
-- **Test (owner runs it):** only if you use the Loxone DNS service:
-  configure it, confirm setup completes and the websocket connects.
-- **Pass:** connects with the scheme preserved.
-- **Fail:** a scheme mismatch on the redirect — fix the URL resolution in
-  one helper.
-- **Why it matters:** remote-connect users cannot set up at all.
-- **Result:** open
-- **Dated note (2026-11-09, WP-A.6 — ported):** the helper now exists:
-  `aioloxone.transport.cloud.apply_redirect_target` adopts the probe's final
-  URL verbatim and `aioloxone.transport.rules.plan_dial` lets the adopted
-  scheme decide the websocket's scheme, with the TLS hostname rebuild a
-  separate later step (`tls_dial_target`). Pinned by `redirect-001`/`-002`
-  of `docs/spec/vectors/transport.json` and end to end by
-  `tests/transport/test_session_edges.py::test_a_probe_redirect_is_adopted`
-  (a plain-HTTP redirect, fake only). The check itself is unchanged and open.
+- **Result:** superseded 2026-12-29 by [P] `docs/spec/transport.md` §§2.5–2.6.
+  The former check asked which scheme the session should adopt after a
+  probe redirect. The session now refuses any change of scheme, host or
+  effective port with `url-choice` before following the redirect. Only
+  explicit cloud resolution can select another origin. Websocket upgrades
+  refuse all redirects. No hardware check is pending.
 
 ### F#12. `killtoken` form for JWT tokens — owned by A.4
 

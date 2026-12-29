@@ -128,6 +128,18 @@ async def test_websocket_mismatch_does_not_wait_for_close_reply(serve: Any, http
         release.set()
 
 
+async def test_websocket_handshake_aiohttp_contract(http: aiohttp.ClientSession) -> None:
+    """[P] Check the private upgrade adapter before any network I/O (§2.6)."""
+    for name in ("_ws_connect", "_loop", "_ws_response_class", "request"):
+        assert hasattr(http, name), f"aiohttp {aiohttp.__version__} lacks {name}. Recheck _Handshake."
+
+    # A hostless URL exercises the actual upgrade through session.request
+    # and stops at aiohttp's URL validation, before DNS or a connection.
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await WebsocketChannel.open(http, "ws:///ws/rfc6455", ssl=False, clock=ManualClock())
+    assert isinstance(caught.value.__cause__, aiohttp.InvalidURL)
+
+
 async def test_websocket_redirect_never_reaches_a_second_origin(serve: Any, http: aiohttp.ClientSession) -> None:
     """[P] A redirect must stop even when both endpoints have the same TLS mode (§2.6)."""
     reached = False

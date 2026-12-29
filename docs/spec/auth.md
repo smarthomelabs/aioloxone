@@ -542,7 +542,9 @@ diagram of §1.** Applies to `checktoken`, `authwithtoken` and
   `vectors/auth-machine.json` pins each one (WP-R §5.3, stated twice).
 
 [P] **Token-only exception to the diagram and §4.10.** With
-`password=None`, a pass without a token fails before key exchange. A dead
+`password=None`, a pass without a token fails before key exchange. If the
+token is forgotten during the exchange, a successful reply ends the pass
+in `FAILED` with `LoxoneTokenError` (`token-invalid`). A dead
 token (second 401 or 477) is dropped as above, but the next state is
 `FAILED` with `LoxoneTokenError` (`token-invalid`). No password challenge
 or acquisition is sent. This applies to login, check, refresh and restart.

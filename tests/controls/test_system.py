@@ -14,6 +14,7 @@ so the fixture's own uuid, name and ``changed`` state drive those assertions.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -326,6 +327,7 @@ def test_issue_id_is_stable_and_namespaced() -> None:
     """[P] The same entry is stable within a namespace (system.md §Message Center)."""
     assert message_center_issue_id("entry-1") == message_center_issue_id("entry-1")
     assert message_center_issue_id("entry-1") != message_center_issue_id("entry-2")
+    assert message_center_issue_id("a" * 33) != message_center_issue_id("a" * 32 + "b")
     assert message_center_issue_id("entry-1", namespace="weather") != message_center_issue_id("entry-1")
     with pytest.raises(LoxoneArgumentError) as caught:
         message_center_issue_id("")
@@ -342,7 +344,7 @@ def test_issue_id_is_stable_and_namespaced() -> None:
     assert caught.value.reason == "argument_out_of_range"
     # A spellable integer namespace still decodes: the digits ride along.
     numeric: Any = 123
-    assert message_center_issue_id("entry-1", namespace=numeric) == f"123:{message_center_issue_id('entry-1')}"
+    assert message_center_issue_id("entry-1", namespace=numeric) == f"123:{hashlib.sha256(b'entry-1').hexdigest()}"
 
 
 def test_message_center_block_and_entries_command_vector() -> None:
@@ -632,10 +634,9 @@ def test_entry_text_fields_read_a_number_and_drop_a_container() -> None:
     assert entry.affected_uuids == ("7",)
 
 
-@pytest.mark.parametrize("separator", ["", "-"])
-def test_issue_id_masks_hardware_before_hashing(separator: str) -> None:
+@pytest.mark.parametrize("prefix", ["12345678-0001-0002-ffff", "12345678-0001-0002-ffff-", "1234567800010002ffff"])
+def test_issue_id_masks_hardware_before_hashing(prefix: str) -> None:
     """[P] A hardware-only difference cannot be checked against the public id (SI-2)."""
-    prefix = f"12345678-0001-0002-ffff{separator}"
     first = prefix + "a" * 12
     second = prefix + "b" * 12
     issue = message_center_issue_id(first, namespace="test")
@@ -643,6 +644,7 @@ def test_issue_id_masks_hardware_before_hashing(separator: str) -> None:
     assert issue != message_center_issue_id(first.replace("0001", "0003"), namespace="test")
     namespace, suffix = issue.split(":")
     assert namespace == "test"
+    assert suffix == hashlib.sha256(f"{prefix}*".encode()).hexdigest()
     assert len(suffix) == 64
     assert set(suffix) <= set("0123456789abcdef")
     assert first not in issue

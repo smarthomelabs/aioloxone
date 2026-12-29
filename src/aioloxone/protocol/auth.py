@@ -37,7 +37,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 from aioloxone.contract import TokenChanged, TokenData
 from aioloxone.errors import (
@@ -827,6 +827,8 @@ class AuthMachine:
             self._public_key_failures = 0
             if self._token is not None:
                 return self._request_key("token-auth", now)
+            if self._password is None:
+                return self._fail_pass(LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID))
             self._state = AuthState.GET_KEY
             return [self._send("getkey2", command_builders.getkey2(self._encoded_user()))]
         if code == _CODE_UNAUTHORIZED:
@@ -936,6 +938,8 @@ class AuthMachine:
     def _get_key_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
         """Hash with the challenge and send ``getjwt`` (§3.2, ``get-key.200``)."""
         del now  # the login chain of §3.2 reads no instant
+        if self._password is None:
+            return self._fail_pass(LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID))
         if code != _CODE_OK:
             return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.KEY_REQUEST_REJECTED, code=code))
         if not isinstance(reply, LLResponse):  # pragma: no cover - §7.4 routes by the
@@ -955,8 +959,7 @@ class AuthMachine:
             # error would tell the consumer the socket failed when the bytes did not.
             return self._fail_pass(exc)
         self._hash_alg = challenge.hash_alg
-        # Only a password-enabled pass can enter GET_KEY (§4.7).
-        password_hash = crypto.user_password_hash(challenge.hash_alg, cast("str", self._password), challenge.salt)
+        password_hash = crypto.user_password_hash(challenge.hash_alg, self._password, challenge.salt)
         login_hash = crypto.hmac_hex(challenge.hash_alg, challenge.key, f"{self._user}:{password_hash}")
         self._state = AuthState.ACQUIRING
         return [

@@ -3206,6 +3206,34 @@ def test_a_plain_close_carries_the_code_that_closed_the_socket() -> None:
         assert first.error.close_code == code
 
 
+def test_token_forgotten_during_key_exchange_never_starts_password_login() -> None:
+    """[P] Losing the only credential while keyexchange is pending ends the pass (§4.7)."""
+    rig = Rig()
+    rig.machine = AuthMachine(user=USER, password=None)
+    actions = rig.start(token=True)
+    actions += rig.machine.forget_token()
+    (failure,) = rig.reply("keyexchange")
+    actions.append(failure)
+    actions += rig.reply("getkey2")
+    assert [_word(action) for action in actions if isinstance(action, Send)] == ["keyexchange"]
+    assert isinstance(failure, Fail)
+    assert isinstance(failure.error, LoxoneTokenError)
+    assert failure.error.reason == "token-invalid"
+    assert rig.machine.state is AuthState.FAILED
+
+
+def test_token_only_rejects_an_unexpected_password_challenge() -> None:
+    """[P] Even an erroneous transition to GET_KEY cannot send getjwt (§4.7)."""
+    rig = Rig()
+    rig.machine = AuthMachine(user=USER, password=None)
+    rig.machine._state = AuthState.GET_KEY  # noqa: SLF001 - inject an otherwise unreachable state
+    (failure,) = rig.reply("getkey2")
+    assert isinstance(failure, Fail)
+    assert isinstance(failure.error, LoxoneTokenError)
+    assert failure.error.reason == "token-invalid"
+    assert rig.machine.state is AuthState.FAILED
+
+
 @pytest.mark.parametrize("word", ["authwithtoken", "checktoken", "refreshjwt"])
 @pytest.mark.parametrize("code", [401, 477])
 def test_token_only_refusal_never_starts_password_login(word: str, code: int) -> None:

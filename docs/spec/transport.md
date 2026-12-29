@@ -251,9 +251,9 @@ and port. Page 11 says the same host works locally
 with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
 p. 10: plain HTTP/WSS-vs-WS needs no hostname].
 
-**Rebuild placement, normative** [P — WP-G.12 T-7]: the adoption helper
-`apply_redirect_target` (§2.5) adopts the final URL's scheme/host/port
-**verbatim — it never rebuilds**; the rebuild is one later step,
+**Rebuild placement, normative** [P — WP-G.12 T-7]. The helper
+`apply_redirect_target` (§2.5) extracts the scheme, host and port for
+origin checks. The rebuild is a separate step,
 `tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied
 before the first TLS probe and the final dial. Same-origin redirects
 retain that authority.
@@ -321,10 +321,10 @@ Fields, and the behaviour when one is absent [R + O + P]:
 | `local` | boolean | unknown locality; access-restriction behaviour is not inferred [D v16 p. 8 step 1c — since 12.1] |
 | `isInTrust` | boolean | unknown trust state; no rule keys on it [R — present in the RE note's capture of the sibling `jdev/cfg/api` shape + P] |
 
-`local` false means the request arrived through a cloud relay — §2.5
-then applies [D v16 p. 8 step 1c — since 12.1; the adoption itself is
-[I] until F#11 runs]. The firmware version is read from this probe, never
-from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
+`local` false means the request arrived through a cloud relay
+[D v16 p. 8 step 1c — since 12.1]. The same origin checks apply
+regardless of `local` [P, §2.5]. The firmware version is read from this
+probe, never from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
 typed probe result is public: serial, version, https status, local,
 trust [P — the integration's config flow consumes it]. Cases:
 `vectors/transport.json` (`probe-*`).
@@ -1388,7 +1388,7 @@ token path normally [P].
 store's exception **type** only — §3.4, review L-M5); each structure-file
 download's byte count (DEBUG, the number only, never content — §6.5,
 **LC-P.7-1**); bootstrap step failures
-(once per pass, DEBUG detail / INFO summary), each adopted redirect or
+(once per pass, DEBUG detail / INFO summary), each allowed redirect or
 resolved target (host only, no credentials), decoder diagnostics
 returned per protocol §5.6/§3.2/§2.5 (every value, once each per
 occurrence), close-code decisions (one INFO line per outage at its
@@ -1447,8 +1447,8 @@ source or pinned by a test (WP-R §5.3):
 * the TLS decision inputs (§2.3) — one function, both callers (client
   construction and the config-flow probe) read it;
 * the TLS dial rebuild (§2.6) — one step, `tls_dial_target`, the only
-  reader of the serial for dialling; `apply_redirect_target` adopts
-  verbatim and never rebuilds;
+  reader of the serial for dialling. `apply_redirect_target` only
+  extracts the origin;
 * the §7.4 row schema — the nine columns are stated once, and the
   `close-*`/`code-*` vectors use them verbatim with exact matching
   (§7.4): a vector that gains or loses a key fails the completeness
@@ -1490,7 +1490,7 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-1**,
+  tagged with its id (**F#10**, **LC-A.2-1**, **LC-A.5-1**,
   **LC-A.5-2**, **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**,
   **LC-R.2d-1**, **LC-R.2d-2**, **LC-P.7-1**); none of them hardens
   into the public API beyond its named helper or flip point [P — CG-6].

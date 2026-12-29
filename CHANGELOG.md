@@ -19,12 +19,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - Printing `Command` or `SecuredRequest` no longer reveals action text.
   `redacted_payload()` marks it as `[redacted]` and also masks the secured
   code. The action sent to the device is unchanged.
-- **Breaking.** `message_center_issue_id()` now masks the hardware block
-  and hashes the entry so a repair id no longer exposes the serial in
-  listings and diagnostics. Retire ids ending in the raw entry UUID and
-  recreate active repairs. Keep a separate namespace per installation.
+- **Breaking.** `message_center_issue_id()` now masks the hardware block in
+  dashed and dashless UUIDs before hashing the entry. Repair ids no longer
+  expose the serial in listings and diagnostics. Retire ids ending in the
+  raw entry UUID and recreate active repairs. Keep a separate namespace per
+  installation.
 - Use `MiniserverClient.token_only()` to connect with a stored token and
-  no password fallback. An invalid token raises `LoxoneTokenError`.
+  no password fallback. If the token is invalid or the authentication
+  machine forgets it during key exchange, login fails with `LoxoneTokenError`.
   You can call `kill_token()` before closing to request revocation of
   your own superseded or unused validation token.
 - **Breaking.** A direct probe that fails `expected_serial` now raises
