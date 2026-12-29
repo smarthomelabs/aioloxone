@@ -19,6 +19,7 @@ from aioloxone.transport import tuning
 from aioloxone.transport.cloud import (
     DialTarget,
     _get,
+    _json_object,
     clouddns_target,
     dyndns_hostname,
     http_url,
@@ -203,6 +204,11 @@ def test_clouddns_without_an_address_is_a_status_refusal() -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
         clouddns_target({"Code": 200}, prefer_https=True)
     assert caught.value.reason == "remote-status-200"
+
+
+def test_a_deep_cloud_json_object_is_absent() -> None:
+    """[P] The cloud decoder applies the same nesting fallback as the other readers."""
+    assert _json_object("[" * 2_000 + "]" * 2_000) is None
 
 
 def test_prefer_https_without_an_https_pair_uses_the_plain_pair() -> None:

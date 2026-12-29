@@ -32,6 +32,7 @@ Two invariants hold structurally, not by comment:
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -1356,17 +1357,27 @@ def _loxone_instant(value: object, now: datetime) -> datetime:
     and the field is read as the unsigned count of seconds it describes (protocol
     spec §9.3).
     """
-    if not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return now
-    return loxone_time_from_2009_epoch(int(value))
+    if isinstance(value, float) and not math.isfinite(value):
+        return now
+    try:
+        return loxone_time_from_2009_epoch(int(value))
+    except (ValueError, OverflowError):
+        return now
 
 
 def _as_int(value: object) -> int:
     """Return ``value`` as the integer the reply gives (§9.2, T-32), 0 when it is not."""
+    if isinstance(value, bool):
+        return 0
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
-        return int(value)
+    if isinstance(value, float) and math.isfinite(value):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            pass
     return 0
 
 

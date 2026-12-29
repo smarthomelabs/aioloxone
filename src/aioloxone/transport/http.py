@@ -16,7 +16,6 @@ exactly one parser, :func:`parse_probe`, feeding the typed
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +25,7 @@ from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import (
     ErrorReason,
     LoxoneAuthError,
@@ -193,10 +193,9 @@ def parse_probe(value: object) -> ApiKeyInfo:
     """
     document: object = value
     if isinstance(value, str):
-        try:
-            document = json.loads(_UNESCAPED_QUOTE.sub('"', value))
-        except ValueError:
-            raise _probe_unparsable() from None
+        document = parse_json_text(_UNESCAPED_QUOTE.sub('"', value))
+        if document is None:
+            raise _probe_unparsable()
     if not isinstance(document, Mapping):
         raise _probe_unparsable()
     serial = document.get("snr")

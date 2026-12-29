@@ -18,13 +18,14 @@ id shapes and the case rule), SR-4.4 (the command-target gate), SR-7.1/SR-7.2
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
+
+from aioloxone._reading import parse_json_text
 
 if TYPE_CHECKING:  # annotation-only: model imports index, so index must not import model at runtime
     from .model import Control
@@ -314,12 +315,9 @@ def _redact_learn_result(value: object) -> object:
     user-chosen ``name`` (personal data under SR-7.5; a ``0`` carrying none
     stays). Any other member is dropped.
     """
-    payload = value
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except (ValueError, RecursionError):
-            return REDACTION  # SR-7.2: text that claims to be the result but does not parse, however it fails
+    payload = parse_json_text(value)
+    if payload is None:
+        return REDACTION  # SR-7.2: text that claims to be the result but does not parse, however it fails
     if not isinstance(payload, list) or not all(isinstance(element, Mapping) for element in payload):
         return REDACTION  # SR-7.1: not a JSON array of objects — fail safe, replace whole
     return [_redact_element(element) for element in payload]
@@ -419,19 +417,27 @@ def _collect_uuids(document: Mapping[str, Any]) -> frozenset[str]:
 
 def _walk_blocks(node: object, found: set[str]) -> None:
     """Add every block-like object's command and state strings, at any depth."""
-    if isinstance(node, Mapping):
-        if _is_block_like(node):
-            command = node.get("uuidAction")
-            if isinstance(command, str):
-                found.add(command.lower())
-            states = node.get("states")
-            if isinstance(states, Mapping):
-                found.update(_strings_of(states))
-        for value in node.values():
-            _walk_blocks(value, found)
-    elif isinstance(node, list | tuple):
-        for item in node:
-            _walk_blocks(item, found)
+    pending: list[object] = [node]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if not isinstance(current, Mapping | list | tuple):
+            continue
+        identity = id(current)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        if isinstance(current, Mapping):
+            if _is_block_like(current):
+                command = current.get("uuidAction")
+                if isinstance(command, str):
+                    found.add(command.lower())
+                states = current.get("states")
+                if isinstance(states, Mapping):
+                    found.update(_strings_of(states))
+            pending.extend(current.values())
+        else:
+            pending.extend(current)
 
 
 def _is_block_like(node: Mapping[str, Any]) -> bool:
@@ -446,11 +452,16 @@ def _is_block_like(node: Mapping[str, Any]) -> bool:
 
 def _strings_of(node: object) -> Iterable[str]:
     """Yield every string inside a ``states`` object, lists included (SR-1.2)."""
-    if isinstance(node, Mapping):
-        for value in node.values():
-            yield from _strings_of(value)
-    elif isinstance(node, list | tuple):
-        for item in node:
-            yield from _strings_of(item)
-    elif isinstance(node, str):
-        yield node.lower()
+    pending: list[object] = [node]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            yield current.lower()
+        elif isinstance(current, Mapping | list | tuple):
+            identity = id(current)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            children = current.values() if isinstance(current, Mapping) else current
+            pending.extend(children)

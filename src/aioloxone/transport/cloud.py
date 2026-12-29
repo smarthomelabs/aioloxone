@@ -17,7 +17,6 @@ traffic [P]. Nothing in this module logs a host, a serial or a URL.
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -25,6 +24,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.redaction import hidden_repr
 from aioloxone.transport import tuning
@@ -418,10 +418,7 @@ async def _get(
 
 def _json_object(text: str) -> Mapping[str, Any] | None:
     """Return ``text`` as a JSON object, or ``None`` when it is not one."""
-    try:
-        document = json.loads(text)
-    except ValueError:
-        return None
+    document = parse_json_text(text)
     return document if isinstance(document, dict) else None
 
 

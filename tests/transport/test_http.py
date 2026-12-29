@@ -325,3 +325,10 @@ def test_probe_required_fields(value: object) -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
         parse_probe(value)
     assert caught.value.reason == "probe-reply-unparsable"
+
+
+def test_a_deep_probe_value_is_the_typed_error() -> None:
+    """[P] JSON nesting failures stay in the probe's connection-error hierarchy."""
+    with pytest.raises(LoxoneConnectionError) as caught:
+        parse_probe("[" * 2_000 + "]" * 2_000)
+    assert caught.value.reason == "probe-reply-unparsable"

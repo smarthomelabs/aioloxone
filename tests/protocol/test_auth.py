@@ -2535,6 +2535,19 @@ def test_an_absent_or_unusable_valid_until_means_an_unknown_lifespan() -> None:
     assert rig2.machine.next_refresh == rig2.now + auth.TOKEN_REFRESH_MIN_DELAY
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 10**15, True, "not a number"])
+def test_an_invalid_token_instant_uses_the_unknown_lifespan(value: object) -> None:
+    """[P] Non-finite, out-of-range and wrong-typed reply values never escape as defects."""
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    assert auth._loxone_instant(value, now) == now  # noqa: SLF001 - the reply boundary helper
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, "4", None])
+def test_an_invalid_token_rights_value_becomes_zero(value: object) -> None:
+    """[P] Rights are read only from a finite number, never from a boolean or text."""
+    assert auth._as_int(value) == 0  # noqa: SLF001 - the reply boundary helper
+
+
 def test_a_refresh_point_in_the_past_still_starts_the_refresh() -> None:
     """§4.6: the delay only postpones; a token that is already old refreshes now."""
     rig = Rig()
@@ -2642,7 +2655,7 @@ def test_a_bare_reply_never_reaches_the_key_handlers() -> None:
 
 @pytest.mark.parametrize(
     ("carried", "stored"),
-    [(7.0, 7), ("7", 0), (True, 1), (None, 7)],
+    [(7.0, 7), ("7", 0), (True, 0), (None, 7)],
     ids=["float", "string", "bool", "missing"],
 )
 def test_token_rights_are_stored_as_the_integer_the_reply_gives(carried: object, stored: int) -> None:
