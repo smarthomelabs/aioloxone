@@ -476,7 +476,9 @@ and `session.py`. Spec §9.2 still calls `token_rights` "not yet carried"
 `session.py:_request` prints a command through `command_for_log`, which is an
 allow-list: the route, the command word and the uuid of an `io`/`ios` command
 stay, and every other argument is `***`. That covers the user name, the client
-identity (§4.3 "not logged either") and the action of a control command.
+identity (§4.3 "not logged either") and the action of a control command, except
+the fixed `securedDetails`. An `ios` echo without its hash slot is ambiguous, so
+its uuid is masked too.
 
 **The one exception is the persistence event, and it is deliberate.**
 `MiniserverClient` forwards the machine's `TokenChanged` to

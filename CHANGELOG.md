@@ -12,25 +12,35 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 - The DEBUG log no longer shows your account name, the client identity or the
   text of a command. A sent command is logged as its route, its command word
-  and the control uuid, with `***` for every other argument. The `repr` of a
-  protocol `Send` action follows the same rule. If you read these log lines to
-  see which action was sent, note that `On` and `Off` are masked too.
-- Printing a parsed reply, a received table or file, or the recorder's frame
-  buffer no longer shows its contents. A reply can carry a token or a key, and
-  recorded frames are not anonymised yet. The fields themselves are unchanged;
-  only `repr()` leaves them out.
+  and the control uuid, with `***` for every other argument. The one action that
+  still shows is the fixed `securedDetails`. The `repr` of a protocol `Send`
+  action follows the same rule. If you read these log lines to see which action
+  was sent, note that `On` and `Off` are masked too.
+- Printing a parsed reply, a received text file, a record of the value or text
+  table, or the recorder's frame buffer no longer shows its contents. A reply
+  can carry a token or a key, and recorded frames are not anonymised yet. The
+  fields themselves are unchanged; only `repr()` leaves them out. Daytimer and
+  weather records still print their readings.
 - The NFC Code Touch credential states (`lastcode`, `lasttag`, `events`,
   `nfcLearnResult`, `lastid`) are now redacted when the Miniserver sends them as
   a number too. Before, only the text form was replaced by `[redacted]`; a
   numeric one reached state callbacks and `snapshot()`. `FakeClient` does the
-  same.
+  same. A daytimer or weather record for one of these states is dropped.
+- A state that a new structure is the first to name as a credential is now
+  redacted from the start. After a reconnect, values that arrive before the
+  structure check are held until it is done, so they reach your callbacks after
+  `StructureChanged`; if the connection drops first, they are discarded. A
+  stored value that cannot be read no longer interrupts applying a new
+  structure.
 - A refused `fetch_file()` or `sys_info()` no longer repeats the Miniserver's own
-  text in its error message, and the DEBUG line of a failed read says `other`
-  instead of the file name for a path it does not know. The line about an
-  unsolicited reply follows the same rule as a sent command.
+  text in its error message, except the two fixed echoes `jdev/sys/info` and
+  `dev/sys/info`. The DEBUG line of a failed read says `other` instead of the
+  file name for a path it does not know. The line about an unsolicited reply
+  follows the same rule as a sent command, and hides the uuid too when the reply
+  does not make clear which part is the control.
 - In a redacted `nfcLearnResult`, a member the Loxone document does not name is
-  now `[redacted]` instead of being passed on. `userUuid`, `deviceUuid` and the
-  documented error values still show.
+  now left out. `userUuid` and `deviceUuid` show only a complete uuid or `0`;
+  anything else there is `[redacted]`. The documented error values still show.
 
 ## 0.3.0 - 2026-12-28
 
