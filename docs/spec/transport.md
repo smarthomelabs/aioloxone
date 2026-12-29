@@ -1268,7 +1268,11 @@ event usable, because a consumer reading `session.structure` from inside
 the callback must see the structure the event announces and not the one
 it replaces, and the event's payload stays `last_modified`]. Joining old
 and new is the consumer's diff (`structure.md` §8), never the session's:
-the session applies and announces [P].
+the session applies and announces [P]. An event table that arrives before
+the pass has validated its structure is held and dispatched after that
+step, in arrival order: only the validated structure says which states are
+credentials (contract ordering guarantee 5). A pass that ends first
+discards what it held [P].
 
 While the session is live, the structure's `modifications` global state
 (its uuid is delivered by the structure layer, `structure.md` SR-3.3) is

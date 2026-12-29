@@ -17,7 +17,10 @@ from typing import Any
 import aiohttp
 import pytest
 
-from aioloxone.contract import Command, ConnectionState, StateValue, StructureChanged
+from aioloxone.contract import Command, ConnectionState, StateValue, StructureChanged, TextStateEvent
+from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.tables import TextEntry
+from aioloxone.structure import REDACTION
 from aioloxone.testing import (
     CATEGORY_UUID,
     ROOM_UUID,
@@ -27,6 +30,7 @@ from aioloxone.testing import (
     default_states,
     default_structure,
 )
+from aioloxone.testing.encoding import encode_header, encode_text_table
 
 from .conftest import FACTOR, Live, eventually, finish, spec_config, start_live
 
@@ -238,4 +242,96 @@ async def test_a_failed_recheck_ends_the_pass_and_the_next_pass_rechecks(
     await live.back_off(1 * FACTOR)
     await live.connected()
     assert order.index("structure_changed") < order.index("new-state")
+    await finish(live)
+
+
+def _reader(document: dict[str, Any]) -> None:
+    """Add an NFC reader whose ``lastcode`` is NEW_STATE_UUID to a structure document."""
+    document["controls"][NEW_CONTROL_UUID] = {
+        "name": "Reader",
+        "type": "NfcCodeTouch",
+        "uuidAction": NEW_CONTROL_UUID,
+        "room": ROOM_UUID,
+        "cat": CATEGORY_UUID,
+        "isSecured": False,
+        "states": {"lastcode": NEW_STATE_UUID},
+    }
+
+
+async def _text_frame(client: Any, text: str) -> None:
+    """Feed one encoded text table for NEW_STATE_UUID through the receive pump."""
+    body = encode_text_table([TextEntry(uuid=NEW_STATE_UUID, icon_uuid=NEW_STATE_UUID, text=text)])
+    await client._on_frame(encode_header(MessageType.TEXT_TABLE, body))
+    await client._on_frame(body)
+
+
+async def test_a_table_before_the_structure_check_waits_for_the_structure(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Guarantees 3 and 5, §7.7: an early table on a reconnect is held until the new structure classified it."""
+    live = await start_live(fake, http, clients)
+    order = _watch(live)
+    values: list[object] = []
+    live.client.subscribe(NEW_STATE_UUID, lambda value: values.append(value.value))
+    document = fake.config.resolved_structure()
+    _reader(document)
+    document["lastModified"] = NEW_MARKER
+    fake.config.structure_text = json.dumps(document)
+    fake.set_last_modified(NEW_MARKER)
+    held: list[int] = []
+
+    async def early(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await _text_frame(live.client, "135790")
+        held.append(len(live.client._held))
+
+    fake.add_handler("jdev/sps/LoxAPPversion3", early)
+    await live.end_pass_with(Fault.CLOSE_1011)
+    await live.back_off(1 * FACTOR)
+    await live.connected()
+    await eventually(lambda: bool(values))
+    assert values[0] == REDACTION
+    assert "135790" not in map(str, values)
+    texts = [event.text for event in live.events if isinstance(event, TextStateEvent) and event.uuid == NEW_STATE_UUID]
+    assert texts[0] == REDACTION
+    assert "135790" not in texts
+    assert order[:2] == ["structure_changed", "new-state"]
+    kinds = [type(event) for event in live.events]
+    assert kinds.index(StructureChanged) < kinds.index(TextStateEvent)
+    snapshot = live.client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[NEW_STATE_UUID].value == REDACTION
+    assert held == [1]
+    assert live.client._held == []
+    await finish(live)
+
+
+async def test_a_table_held_by_a_failed_pass_is_discarded(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """§7.7: a pass that never validated its structure delivers nothing it held, then or later."""
+    live = await start_live(fake, http, clients)
+    values: list[StateValue] = []
+    live.client.subscribe(NEW_STATE_UUID, values.append)
+    held: list[int] = []
+
+    async def early(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        if not held:
+            await _text_frame(live.client, "135790")
+        held.append(len(live.client._held))
+
+    fake.add_handler("jdev/sps/LoxAPPversion3", early)
+    fake.set_last_modified(NEW_MARKER)
+    await live.end_pass_with(Fault.CLOSE_1011)
+    fake.inject(Fault.CLOSE_1011, route="data/LoxAPP3.json")  # the next pass dies on its download
+    await live.back_off(1 * FACTOR)
+    await eventually(lambda: live.sleeping(2 * FACTOR))
+    after_failure = list(live.client._held)
+    await live.back_off(2 * FACTOR)
+    await live.connected()
+    assert NEW_STATE_UUID not in live.client._states
+    assert values == []
+    assert not [event for event in live.events if isinstance(event, TextStateEvent) and event.uuid == NEW_STATE_UUID]
+    assert (held, after_failure) == ([1, 0], [])
     await finish(live)

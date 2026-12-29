@@ -1392,6 +1392,7 @@ class MiniserverClient:
                 await self._authenticate()
                 group.create_task(self._channel.keepalive_loop(), name="aioloxone-keepalive")
                 await self._load_structure()
+                await self._release_held()
                 # The refresh loop starts only after the structure: a refresh reply
                 # can then never land while the file request is outstanding and be
                 # taken for the file (protocol §3.5's widened file answer).
@@ -1503,6 +1504,7 @@ class MiniserverClient:
             self._file_waiter.set_exception(failure)
         if ready is not None and not ready.done():
             ready.set_exception(failure)
+        self._held = []  # held for a structure this pass will not validate any more (§7.7)
         # The ending is settled before the socket closes: a cancellation that
         # lands during the close can no longer leave wait_ended() pending (review P.6 item 5).
         ended = self._ended
@@ -1524,14 +1526,19 @@ class MiniserverClient:
         raise AssertionError  # pragma: no cover - the future above never resolves
 
     def _reset_pass_state(self) -> None:
-        """Start a pass from a clean decoder, salt, initial-tables record and hold buffer."""
+        """Start a pass from a clean decoder, salt, initial-tables record and hold buffer.
+
+        The pass holds its tables until :meth:`_load_structure` validated the
+        structure: only that says which states are credentials, and whether a
+        ``StructureChanged`` comes first (§7.7, contract guarantees 3 and 5).
+        """
         self._decoder.reset()
         self._pass_authenticated = False
         self._sent_at = None
         self._ack_at = None
         self._arrived = {}
         self._tables_done = asyncio.Event()
-        self._holding = False
+        self._holding = True
         self._held = []
 
     def _fatal_close(self, error: LoxoneError) -> LoxoneError:
@@ -1775,6 +1782,10 @@ class MiniserverClient:
         3). A failure here ends the pass like any other; the next pass re-checks.
         """
         await self._load_structure()
+        await self._release_held()
+
+    async def _release_held(self) -> None:
+        """Apply the held tables in arrival order, then stop holding (transport §7.7)."""
         while self._held:
             await self._apply_table_now(self._held.pop(0))
         self._holding = False
@@ -1984,7 +1995,7 @@ class MiniserverClient:
         return fenc_reply(reply, fenc_value(text))
 
     async def _apply_table(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
-        """Apply one event table — or hold it while a live structure re-check runs (transport §7.7)."""
+        """Apply one event table — or hold it while the structure is being checked (transport §7.7)."""
         if self._holding:
             self._held.append(table)
             return
