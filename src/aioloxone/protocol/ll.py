@@ -122,11 +122,15 @@ class LLResponse:
     object narrows first — ``isinstance(reply.value, str)``, ``… , Mapping`` —
     because firmware is allowed to answer either of them with a number, a
     boolean, an array or ``null``.
+
+    ``control`` and ``value`` are left out of the ``repr`` (auth spec §9.1): a
+    ``getjwt`` or ``getkey2`` reply carries its token, key and salt in the value,
+    and the echo of a token or secured command carries the hash and the user.
     """
 
-    control: str
+    control: str = field(repr=False)
     code: int
-    value: ReplyValue
+    value: ReplyValue = field(repr=False)
     dialect: Dialect
 
     def __post_init__(self) -> None:
@@ -189,11 +193,12 @@ class HtmlError:
     ``code`` is the number in the ``<errorcode>`` element, or ``0`` when the
     page carries none. This is not ``LL Code 404``: an HTML page means the
     *route* was unknown, an ``LL`` 404 means the route was known and the command
-    was not [O].
+    was not [O]. ``text`` is the device's own page and is left out of the
+    ``repr``, like every other reply body (auth spec §9.1).
     """
 
     code: int
-    text: str
+    text: str = field(repr=False)
 
     @property
     def dialect(self) -> Dialect:

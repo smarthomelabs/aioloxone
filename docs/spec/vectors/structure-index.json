@@ -320,14 +320,14 @@
         },
         "credential_values": {
           "<uuid-learn>": [
-            {"name": "Front Door Tag", "id": "AABBCCDDEEFF0011", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"},
+            {"name": "Front Door Tag", "id": "AABBCCDDEEFF0011", "userUuid": "77777777-1111-2222-3333444444444444", "deviceUuid": "88888888-1111-2222-3333444444444444"},
             {"name": 0, "id": "00 00 00 00 00 00 00 00 E8", "userUuid": 0, "deviceUuid": 0}
           ]
         }
       },
       "expect": {
         "<uuid-learn>": [
-          {"name": "[redacted]", "id": "[redacted]", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"},
+          {"name": "[redacted]", "id": "[redacted]", "userUuid": "77777777-1111-2222-3333444444444444", "deviceUuid": "88888888-1111-2222-3333444444444444"},
           {"name": 0, "id": "00 00 00 00 00 00 00 00 E8", "userUuid": 0, "deviceUuid": 0}
         ]
       }
@@ -388,8 +388,8 @@
     {
       "id": "SI-29-nfclearn-text-form-redacted-element-wise",
       "source": "structure.md SR-7.2 (the structured learn result is redacted the SAME whether it arrives as JSON text or as an already-parsed array - this pins the text form against SI-22's parsed form; only text that fails to parse is replaced whole, SI-23)",
-      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Reader", "type": "NfcCodeTouch", "states": {"nfcLearnResult": "<uuid-learn>"}}}}, "credential_values": {"<uuid-learn>": "[{\"name\": \"Front Door Tag\", \"id\": \"AABBCCDDEEFF0011\", \"userUuid\": \"<uuid-user>\", \"deviceUuid\": \"<uuid-device>\"}]"}},
-      "expect": {"<uuid-learn>": [{"name": "[redacted]", "id": "[redacted]", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"}]}
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Reader", "type": "NfcCodeTouch", "states": {"nfcLearnResult": "<uuid-learn>"}}}}, "credential_values": {"<uuid-learn>": "[{\"name\": \"Front Door Tag\", \"id\": \"AABBCCDDEEFF0011\", \"userUuid\": \"77777777-1111-2222-3333444444444444\", \"deviceUuid\": \"88888888-1111-2222-3333444444444444\"}]"}},
+      "expect": {"<uuid-learn>": [{"name": "[redacted]", "id": "[redacted]", "userUuid": "77777777-1111-2222-3333444444444444", "deviceUuid": "88888888-1111-2222-3333444444444444"}]}
     },
     {
       "id": "SI-30-lastid-redacted-whole",

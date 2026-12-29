@@ -57,6 +57,7 @@ from aioloxone.contract import (
     CommandResult,
     ConnectionChanged,
     ConnectionState,
+    DaytimerEvent,
     SessionEvent,
     SessionStats,
     Snapshot,
@@ -69,6 +70,7 @@ from aioloxone.contract import (
     TokenData,
     Unsubscribe,
     VerifySpec,
+    WeatherEvent,
 )
 from aioloxone.errors import (
     ErrorReason,
@@ -1392,6 +1394,7 @@ class MiniserverClient:
                 await self._authenticate()
                 group.create_task(self._channel.keepalive_loop(), name="aioloxone-keepalive")
                 await self._load_structure()
+                await self._release_held()
                 # The refresh loop starts only after the structure: a refresh reply
                 # can then never land while the file request is outstanding and be
                 # taken for the file (protocol §3.5's widened file answer).
@@ -1503,6 +1506,7 @@ class MiniserverClient:
             self._file_waiter.set_exception(failure)
         if ready is not None and not ready.done():
             ready.set_exception(failure)
+        self._held = []  # held for a structure this pass will not validate any more (§7.7)
         # The ending is settled before the socket closes: a cancellation that
         # lands during the close can no longer leave wait_ended() pending (review P.6 item 5).
         ended = self._ended
@@ -1524,14 +1528,19 @@ class MiniserverClient:
         raise AssertionError  # pragma: no cover - the future above never resolves
 
     def _reset_pass_state(self) -> None:
-        """Start a pass from a clean decoder, salt, initial-tables record and hold buffer."""
+        """Start a pass from a clean decoder, salt, initial-tables record and hold buffer.
+
+        The pass holds its tables until :meth:`_load_structure` validated the
+        structure: only that says which states are credentials, and whether a
+        ``StructureChanged`` comes first (§7.7, contract guarantees 3 and 5).
+        """
         self._decoder.reset()
         self._pass_authenticated = False
         self._sent_at = None
         self._ack_at = None
         self._arrived = {}
         self._tables_done = asyncio.Event()
-        self._holding = False
+        self._holding = True
         self._held = []
 
     def _fatal_close(self, error: LoxoneError) -> LoxoneError:
@@ -1775,6 +1784,10 @@ class MiniserverClient:
         3). A failure here ends the pass like any other; the next pass re-checks.
         """
         await self._load_structure()
+        await self._release_held()
+
+    async def _release_held(self) -> None:
+        """Apply the held tables in arrival order, then stop holding (transport §7.7)."""
         while self._held:
             await self._apply_table_now(self._held.pop(0))
         self._holding = False
@@ -1807,14 +1820,20 @@ class MiniserverClient:
             self._file_waiter = None
 
     def _apply_structure(self, structure: Structure) -> None:
-        """Apply a parsed structure and index its controls by both addresses."""
-        self._structure = structure
+        """Apply a parsed structure and index its controls by both addresses.
+
+        The structure decides which states are credentials, so the values cached
+        under the previous one, or under none, are classified again. States and
+        controls are built first and installed together with the structure, so a
+        failure here leaves the previous three in place.
+        """
+        states = {uuid: _redacted(structure, uuid, value) for uuid, value in self._states.items()}
         index: dict[str, Control] = {}
         for control in structure.all_controls.values():
             index[control.uuid] = control
             if control.uuid_action:
                 index[control.uuid_action] = control
-        self._controls = index
+        self._structure, self._controls, self._states = structure, index, states
 
     # ------------------------------------------------------------- receive pump
 
@@ -1978,7 +1997,7 @@ class MiniserverClient:
         return fenc_reply(reply, fenc_value(text))
 
     async def _apply_table(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
-        """Apply one event table — or hold it while a live structure re-check runs (transport §7.7)."""
+        """Apply one event table — or hold it while the structure is being checked (transport §7.7)."""
         if self._holding:
             self._held.append(table)
             return
@@ -2021,28 +2040,19 @@ class MiniserverClient:
             return
         if isinstance(table, TextTable):
             for text_entry, event in zip(table.entries, events, strict=True):
-                text = self._redacted_text(text_entry.uuid, text_entry.text)
-                await self._apply_state(text_entry.uuid, StateValue(value=text, ts=received, confirmed=True))
+                value = StateValue(value=text_entry.text, ts=received, confirmed=True)
+                applied = await self._apply_state(text_entry.uuid, value)
                 if self._delivering:
-                    await self._emit(replace(cast("TextStateEvent", event), text=text))
+                    await self._emit(replace(cast("TextStateEvent", event), text=cast("str", applied.value)))
             return
+        # These records have no redacted form, so a credential's record is dropped
+        # (contract ordering guarantee 5); the rest of its table is delivered.
+        credentials = self._structure.index.credential_state_uuids if self._structure is not None else frozenset()
         if self._delivering:
             for event in events:
-                await self._emit(cast("SessionEvent", event))
-
-    def _redacted_text(self, uuid: str, text: str) -> str:
-        """Redact a credential-bearing text state before it is cached or delivered.
-
-        Owner ruling 2026-11-10: the transport is the step; the rule is the
-        structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
-        never a second rule set here. An element-wise redacted value (the NFC
-        learn result) is delivered as its JSON text.
-        """
-        structure = self._structure
-        if structure is None:
-            return text
-        redacted = structure.index.redact_value(uuid, text)
-        return redacted if isinstance(redacted, str) else json.dumps(redacted)
+                record = cast("DaytimerEvent | WeatherEvent", event)
+                if record.uuid.lower() not in credentials:
+                    await self._emit(record)
 
     def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
         """Record a table that completed after ``enablebinstatusupdate`` was sent (transport §3.5).
@@ -2067,14 +2077,20 @@ class MiniserverClient:
         if initial_tables_complete(acked=True, arrived=arrived, now=now, window=self._tables_window):
             self._tables_done.set()
 
-    async def _apply_state(self, uuid: str, value: StateValue) -> None:
-        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1)."""
+    async def _apply_state(self, uuid: str, value: StateValue) -> StateValue:
+        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1).
+
+        Every state passes here, so this is where a credential value is redacted
+        (contract ordering guarantee 5). Returns the value as it was stored.
+        """
+        value = _redacted(self._structure, uuid, value)
         self._states[uuid] = value
         for waiter in self._verify_waiters.pop(uuid, []):
             if not waiter.done():
                 waiter.set_result(value)
         if self._delivering:
             self._enqueue(_StateDelivery(uuid, value))
+        return value
 
     # ------------------------------------------------------------- dispatch (transport §4.4)
 
@@ -2545,11 +2561,29 @@ def _value_text(reply: ParsedReply) -> str | None:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def _redacted(structure: Structure | None, uuid: str, state: StateValue) -> StateValue:
+    """Return ``state`` with a credential value redacted, whichever table carried it.
+
+    Owner ruling 2026-11-10: the transport is the step; the rule is the
+    structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
+    never a second rule set here. An element-wise redacted value (the NFC
+    learn result) is delivered as its JSON text. Without a structure nothing
+    is classified yet: ``_apply_structure`` redacts what was cached.
+    """
+    if structure is None:
+        return state
+    redacted = structure.index.redact_value(uuid, state.value)
+    if redacted is state.value:
+        return state
+    return replace(state, value=redacted if isinstance(redacted, str) else json.dumps(redacted))
+
+
 def _describe(reply: ParsedReply) -> str:
-    """Describe an unsolicited reply for a log line without any secret slot."""
+    """Describe an unsolicited reply for a log line: its command through the one log rule, and its code (§9.2)."""
     if isinstance(reply, LLResponse):
         try:
-            return f"{commands.correlation_key(reply.control)} code {reply.code}"
+            commands.correlation_key(reply.control)
         except LoxoneProtocolError:
             return f"unroutable code {reply.code}"
+        return f"{commands.command_for_log(reply.control)} code {reply.code}"
     return reply.dialect.value

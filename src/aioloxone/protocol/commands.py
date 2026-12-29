@@ -114,30 +114,24 @@ COMMAND_ENCRYPTION_FORM: Final[dict[str, EncryptionForm]] = {
     "keepalive": "plain",
 }
 
-#: The secret-bearing first argument of these words, by command word: the slot
-#: that :func:`command_for_log` masks (the same list as the redaction rule set:
-#: the hash and token segments of the token commands, ``jdev/sps/ios``,
-#: ``checkuservisupwd``, ``keyexchange`` and the ``enc``/``fenc`` payloads).
-_SECRET_FIRST_ARG_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "keyexchange",
-        "enc",
-        "fenc",
-        "getjwt",
-        "gettoken",
-        "authwithtoken",
-        "checktoken",
-        "refreshjwt",
-        "refreshtoken",
-        "killtoken",
-        "ios",
-        "checkuservisupwd",
-    }
-)
+#: The command words :func:`command_for_log` may print: the words this module
+#: builds, the pre-JWT ``gettoken`` and the two cipher routes. An allow-list, so
+#: a segment nobody listed is masked rather than printed (auth.md §9.1).
+_LOGGABLE_WORDS: Final[frozenset[str]] = frozenset(COMMAND_ENCRYPTION_FORM) | {"gettoken", "enc", "fenc"}
 
-#: Envelope words whose hex arguments are secrets (auth.md §5.3, §9.1): the
-#: message salt, and the rotation form's previous and next salt.
-_SECRET_ENVELOPE_WORDS: Final[dict[str, int]] = {"salt": 1, "nextsalt": 2}
+#: The segments :func:`command_for_log` may print in front of the word: the
+#: route prefix and the names of the salt envelopes, never their hex arguments
+#: (auth.md §5.3, §9.1).
+_LOGGABLE_ROUTE_SEGMENTS: Final[frozenset[str]] = frozenset({"jdev", "dev", "sps", "sys", "salt", "nextsalt"})
+
+#: Where the control uuid sits behind the words that address a control
+#: (auth.md §7.4a): behind ``io`` directly, behind ``ios`` after the hash.
+_UUID_ARGUMENT: Final[dict[str, int]] = {"io": 0, "ios": 1}
+
+#: The two uuid spellings a log line may print (§4.3): 8-4-4-4-12 and Loxone's
+#: 8-4-4-16. Routing reads a uuid more loosely (:func:`_is_uuid_text`), which is
+#: harmless there; publishing one is not.
+_UUID_GROUPING: Final[re.Pattern[str]] = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}")
 
 
 #: The length ceiling of one raw action segment (an implementation bound of
@@ -685,38 +679,44 @@ def correlation_key(control: str) -> str:
 
 
 def command_for_log(command: str) -> str:
-    """Return ``command`` with every secret slot replaced by ``***`` (§9.1).
+    """Return the loggable part of ``command``; every other argument is ``***`` (§9.1).
 
-    The rule set is the shared redaction rule set, applied to a command path:
-    the hash and token segments of ``authwithtoken``, ``getjwt``, ``gettoken``,
-    ``refreshjwt``, ``refreshtoken``, ``checktoken``, ``killtoken``,
-    ``jdev/sps/ios`` and ``checkuservisupwd``, the ``keyexchange`` payload and
-    the ``enc``/``fenc`` payloads — plus the message-salt segments of a
-    ``salt/`` or ``nextSalt/`` envelope, since the salt is a secret too (§5.3).
+    An allow-list, so an argument nobody thought of is hidden rather than
+    printed. What survives is the route prefix, a known command word, the uuid
+    of an ``io``/``ios`` command in one of its two documented groupings, and the
+    fixed ``securedDetails`` action. An ``ios`` echo whose hash slot holds a uuid
+    omitted the hash (:func:`_ios_uuid`), so the segment behind it is the action
+    and is masked with the rest. Everything else is masked: hashes, tokens, salts
+    and cipher payloads (§9.1), the client identity (§4.3 "not logged either"),
+    the user name, and the action of a control command, which can be free text.
 
-    What survives is what diagnosis needs and nothing else: command words, the
-    uuid, the action, the permission, the client identity. No segment is
-    truncated into a prefix of a secret — a hash's first characters are still
-    the hash's (§9.1). ``aioloxone.redaction`` (contract gate CG-3) is the
-    package-wide rule set when it lands; this function is the command-path half
-    of it and the transport's only logging entry point for a command line.
+    The arguments behind the last printed segment become **one** ``***``: a raw
+    base64 ``keyexchange`` payload contains ``/`` (§2.4a), so its pieces cannot
+    be told apart from arguments. A command whose word is unknown is ``***``
+    as a whole. This function is the transport's only logging entry point for a
+    command line.
     """
-    segments = command.split("/")
-    out: list[str] = []
-    index = 0
-    while index < len(segments):
-        segment = segments[index]
-        lowered = segment.lower()
-        out.append(segment)
-        index += 1
-        hidden = _SECRET_ENVELOPE_WORDS.get(lowered)
-        if hidden is None and lowered in _SECRET_FIRST_ARG_WORDS:
-            hidden = 1
-        for _ in range(hidden or 0):
-            if index >= len(segments):
-                break
-            out.append(_REDACTED)
-            index += 1
+    route = ll.command_route(command)
+    if route.word not in _LOGGABLE_WORDS:
+        return _REDACTED
+    head = route.segments[: route.word_index]
+    out = [segment if segment.lower() in _LOGGABLE_ROUTE_SEGMENTS else _REDACTED for segment in head]
+    out.append(route.segments[route.word_index])
+    arguments = route.segments[route.word_index + 1 :]
+    slot = _UUID_ARGUMENT.get(route.word)
+    if (
+        slot is not None
+        and slot < len(arguments)
+        and _UUID_GROUPING.fullmatch(arguments[slot])
+        and not any(_is_uuid_text(argument) for argument in arguments[:slot])
+    ):
+        out += [_REDACTED] * slot
+        out.append(arguments[slot])
+        arguments = arguments[slot + 1 :]
+        if arguments == (_SECURED_DETAILS_ACTION,):
+            return "/".join([*out, _SECURED_DETAILS_ACTION])
+    if arguments:
+        out.append(_REDACTED)
     return "/".join(out)
 
 

@@ -472,11 +472,13 @@ expiry, the hash algorithm and the related flags, and deliberately **no
 password** (§9.2, `contract.py:TokenData`); where each field's value comes
 from — the challenge, the grant reply or the transport — is in `auth.py`
 and `session.py`. Spec §9.2 still calls `token_rights` "not yet carried"
-(CG-G10-9); the field ships today. §4.3's "not logged either" does not
-hold for one line: the DEBUG send log of `session.py:_request` (through
-`command_for_log`) masks the `getjwt` hash slot but leaves the
-client-uuid slot in place. Recorded in `docs/rework/reports/WP-L.6.md` under "code vs
-spec".
+(CG-G10-9); the field ships today. The DEBUG send log of
+`session.py:_request` prints a command through `command_for_log`, which is an
+allow-list: the route, the command word and the uuid of an `io`/`ios` command
+stay, and every other argument is `***`. That covers the user name, the client
+identity (§4.3 "not logged either") and the action of a control command, except
+the fixed `securedDetails`. An `ios` echo without its hash slot is ambiguous, so
+its uuid is masked too.
 
 **The one exception is the persistence event, and it is deliberate.**
 `MiniserverClient` forwards the machine's `TokenChanged` to

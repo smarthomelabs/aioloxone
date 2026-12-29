@@ -44,6 +44,7 @@ from aioloxone.protocol.commands import (
     getjwt,
     getkey,
     getkey2,
+    getvisusalt,
     io,
     ios,
     keepalive,
@@ -400,35 +401,63 @@ def test_getjwt_refuses_a_permission_that_is_not_a_whole_number(not_a_permission
 # ------------------------------------------------------------- §9.1 the log redaction
 
 
-def test_command_for_log_masks_every_secret_slot_and_keeps_the_rest() -> None:
-    """§9.1: diagnosis keeps words, uuid, action and permission; hashes never survive."""
+def test_command_for_log_prints_the_route_and_the_uuid_only() -> None:
+    """§9.1, §4.3: words and uuid stay; hashes, user, client identity and action never survive."""
     cases = {
-        authwithtoken(TOKEN_SLOT, "Test-User"): "authwithtoken/***/Test-User",
-        checktoken(TOKEN_SLOT, "u"): "jdev/sys/checktoken/***/u",
-        refreshjwt(TOKEN_SLOT, "u"): "jdev/sys/refreshjwt/***/u",
-        killtoken(TOKEN_SLOT, "u"): "jdev/sys/killtoken/***/u",
-        getjwt("LOGIN-HASH", "u", 4, FIXTURE_IDENTITY, "aioloxone"): (
-            f"jdev/sys/getjwt/***/u/4/{FIXTURE_IDENTITY}/aioloxone"
-        ),
-        ios("VISU-HASH", UUID, "On"): f"jdev/sps/ios/***/{UUID}/On",
+        getkey2("Test-User"): "jdev/sys/getkey2/***",
+        getvisusalt("Test-User"): "jdev/sys/getvisusalt/***",
+        authwithtoken(TOKEN_SLOT, "Test-User"): "authwithtoken/***",
+        checktoken(TOKEN_SLOT, "Test-User"): "jdev/sys/checktoken/***",
+        refreshjwt(TOKEN_SLOT, "Test-User"): "jdev/sys/refreshjwt/***",
+        refreshtoken_legacy(TOKEN_SLOT, "Test-User"): "jdev/sys/refreshtoken/***",
+        killtoken(TOKEN_SLOT, "Test-User"): "jdev/sys/killtoken/***",
+        getjwt("LOGIN-HASH", "Test-User", 4, FIXTURE_IDENTITY, "aioloxone"): "jdev/sys/getjwt/***",
+        io(UUID, "Free text/More"): f"jdev/sps/io/{UUID}/***",
+        ios("VISU-HASH", UUID, "Free text"): f"jdev/sps/ios/***/{UUID}/***",
         checkuservisupwd("VISU-HASH"): "jdev/sps/checkuservisupwd/***",
-        keyexchange("RSA-BLOB"): "jdev/sys/keyexchange/***",
-        f"salt/4f3a/{ios('VISU-HASH', UUID, 'On')}": f"salt/***/jdev/sps/ios/***/{UUID}/On",
-        f"nextSalt/aaaa/bbbb/{io(UUID, 'On')}": f"nextSalt/***/***/{io(UUID, 'On')}",
+        keyexchange("RSA-BLOB/WITH/SLASHES"): "jdev/sys/keyexchange/***",
+        f"salt/4f3a/{ios('VISU-HASH', UUID, 'On')}": f"salt/***/jdev/sps/ios/***/{UUID}/***",
+        f"nextSalt/aaaa/bbbb/{io(UUID, 'On')}": f"nextSalt/***/***/jdev/sps/io/{UUID}/***",
         encrypted_command("CIPHERTEXT-B64"): "jdev/sys/enc/***",
         encrypted_command("CIPHERTEXT-B64", form="fenc"): "jdev/sys/fenc/***",
     }
     for command, masked in cases.items():
-        assert command_for_log(command) == masked, command
-    for secret in (TOKEN_SLOT, "VISU-HASH", "LOGIN-HASH", "RSA-BLOB", "CIPHERTEXT-B64", "4f3a", "aaaa"):
-        for command, masked in cases.items():
-            del command
-            assert secret not in masked
+        assert command_for_log(command) == masked
 
 
-def test_command_for_log_keeps_the_ordinary_commands_untouched() -> None:
-    """§9.1: a command with no secret is printed as sent — that is the diagnosis."""
-    for command in (io(UUID, "On"), keepalive(), enablebinstatusupdate(), secured_details(UUID)):
+OTHER_UUID = "b2000000-0000-0000-ffff000000000002"
+
+
+@pytest.mark.parametrize("uuid", [OTHER_UUID, OTHER_UUID.upper(), "b2000000-0000-0000-ffff-000000000002"])
+def test_command_for_log_prints_both_documented_uuid_groupings(uuid: str) -> None:
+    """§4.3: 8-4-4-16 and 8-4-4-4-12 are the two spellings, in either case."""
+    assert command_for_log(io(uuid, "On")) == f"jdev/sps/io/{uuid}/***"
+    assert command_for_log(ios("VISU-HASH", uuid, "On")) == f"jdev/sps/ios/***/{uuid}/***"
+
+
+@pytest.mark.parametrize(
+    ("command", "masked"),
+    [
+        ("jdev/sps/io/Jan Peeters/On", "jdev/sps/io/***"),  # the uuid slot holds no uuid
+        (f"jdev/sps/ios/{UUID}/On", "jdev/sps/ios/***"),  # the hash slot is masked, whatever it holds
+        (f"dev/sps/ios/{UUID}/{OTHER_UUID}", "dev/sps/ios/***"),  # no hash: the second uuid may be the action
+        (f"dev/sps/ios/---{'a' * 32}/{UUID}/On", "dev/sps/ios/***"),  # what routing takes for a uuid is no hash
+        (f"dev/sps/io/---{'a' * 32}/On", "dev/sps/io/***"),  # 32 digits and three hyphens, but not a uuid's grouping
+        (f"dev/sps/ios/HASH/---{'a' * 32}/On", "dev/sps/ios/***"),
+        ("jdev/sps/io", "jdev/sps/io"),
+        ("jdev/sys/somethingnew/Jan Peeters", "***"),
+        ("Jan Peeters", "***"),
+        ("", "***"),
+    ],
+)
+def test_command_for_log_masks_what_it_does_not_know(command: str, masked: str) -> None:
+    """§9.1: the rule is an allow-list, so an unlisted word or a misplaced argument is hidden."""
+    assert command_for_log(command) == masked
+
+
+def test_command_for_log_keeps_the_commands_without_arguments_untouched() -> None:
+    """A command that carries no caller text is printed as sent: that is the diagnosis."""
+    for command in (getkey(), keepalive(), enablebinstatusupdate(), loxappversion3(), secured_details(UUID)):
         assert command_for_log(command) == command
 
 
@@ -436,8 +465,7 @@ def test_redaction_never_leaves_a_prefix_of_a_secret() -> None:
     """§9.1: "first characters of a hash are still the hash", so the slot is whole."""
     long_hash = "a" * 64
     masked = command_for_log(ios(long_hash, UUID, "On"))
-    assert "aaaa" not in masked
-    assert masked.count("***") == 1
+    assert masked == f"jdev/sps/ios/***/{UUID}/***"
 
 
 # ------------------------------------------------------- §3.5 the credential encoding

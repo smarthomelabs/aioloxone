@@ -29,6 +29,7 @@ from aioloxone.contract import (
     WeatherEvent,
 )
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
+from aioloxone.protocol.commands import correlation_key
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
 from aioloxone.protocol.tables import DaytimerTableEntry, WeatherTableEntry
@@ -39,6 +40,7 @@ from aioloxone.testing import (
     SWITCH_STATE_UUID,
     FakeMiniserver,
     Fault,
+    default_structure,
 )
 from aioloxone.testing.encoding import encode_daytimer_table, encode_header, encode_weather_table
 from aioloxone.transport import session as session_module
@@ -212,6 +214,34 @@ async def test_daytimer_and_weather_tables_are_delivered_never_waited_for(
     assert [type(event) for event in events] == [DaytimerEvent, WeatherEvent]
 
 
+async def test_a_daytimer_or_weather_record_of_a_credential_is_dropped(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Contract ordering guarantee 5 covers event payloads: such a record goes, its neighbour stays."""
+    reader, code = "c0ffee30-0001-0002-0304050607080901", "c0ffee31-0001-0002-0304050607080902"
+    structure = default_structure()
+    structure["controls"][reader] = {"name": "Reader", "type": "NfcCodeTouch", "states": {"lastcode": code.upper()}}
+    fake = await fake_factory(spec_config(structure=structure))
+    client = await _connected(fake, http, clients)
+    events: list[Any] = []
+    client.subscribe_events(events.append)
+    timer = DaytimerEntry(mode=1, from_minutes=0, to_minutes=60, need_activate=0, value=135790.0)
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    both = (code, DAYTIMER_UUID)
+    daytimer = encode_daytimer_table(
+        [DaytimerTableEntry(uuid=uuid, default_value=135790.0, timers=(timer,)) for uuid in both]
+    )
+    weather = encode_weather_table([WeatherTableEntry(uuid=uuid, last_update=moment, forecasts=()) for uuid in both])
+    for kind, body in ((MessageType.DAYTIMER_TABLE, daytimer), (MessageType.WEATHER_TABLE, weather)):
+        await client._on_frame(encode_header(kind, body))
+        await client._on_frame(body)
+    await client._barrier()
+    assert [(type(event), event.uuid) for event in events] == [
+        (DaytimerEvent, DAYTIMER_UUID),
+        (WeatherEvent, DAYTIMER_UUID),
+    ]
+
+
 async def test_stray_frames_are_diagnosed_never_fatal(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -334,6 +364,15 @@ def test_reply_helpers() -> None:
     assert _describe(LLResponse(control="", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)) == (
         "unroutable code 200"
     )
+    named = LLResponse(control="Jan Peeters/x", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)
+    assert _describe(named) == "*** code 200"  # an unknown word is the device's own text (§9.2)
+    routed = LLResponse(control="dev/sps/io/Jan Peeters/On", code=404, value="", dialect=Dialect.UPPER_CODE_STRING)
+    assert _describe(routed) == "dev/sps/io/*** code 404"
+    # A reply without its hash slot, and one whose slot is no uuid's grouping: routed as before, never printed (§9.1).
+    for slots in (f"{SECURED_ACTION_UUID}/{SWITCH_ACTION_UUID}", f"HASH/---{'a' * 32}/On"):
+        echo = LLResponse(control=f"dev/sps/ios/{slots}", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)
+        assert correlation_key(echo.control) in {f"ios:{SWITCH_ACTION_UUID}", f"ios:---{'a' * 32}"}
+        assert _describe(echo) == "dev/sps/ios/*** code 200"
 
 
 def test_pass_error_prefers_a_close_code_and_flattens_groups() -> None:

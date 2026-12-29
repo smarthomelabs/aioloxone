@@ -160,6 +160,43 @@ async def test_push_delivers_text_on_the_text_table() -> None:
     assert (event.uuid, event.text) == (TEXT_STATE_UUID, "hello")
 
 
+@pytest.mark.parametrize("raw", ["135790", 135790.0])
+async def test_a_credential_state_is_redacted_on_either_table(raw: float | str) -> None:
+    """Contract ordering guarantee 5: the fake delivers a credential state as the shipped client does."""
+    reader, code = "c0ffee30-0001-0002-0304050607080901", "c0ffee31-0001-0002-0304050607080902"
+    structure = default_structure()
+    structure["controls"][reader] = {"name": "Reader", "type": "NfcCodeTouch", "states": {"lastcode": code}}
+    client = FakeClient(structure=structure)
+    values = Collector()
+    client.subscribe(code, values)
+    await client.connect()
+    await client.start_updates()
+    client.push(code, raw)
+    (value,) = await values.next()
+    assert value.value == "[redacted]"
+    snapshot = client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[code].value == "[redacted]"
+    await client.close()
+
+
+@pytest.mark.parametrize(
+    ("raw", "text"), [(1.5, "1.5"), (float("inf"), "Infinity"), (7, "7"), (True, "true"), (None, "null"), ("", "")]
+)
+async def test_push_text_always_delivers_text(raw: Any, text: str) -> None:
+    """§5.2: the text table carries text, even when a test hands ``push_text`` something else."""
+    client = await _connected()
+    events = Collector()
+    client.subscribe_events(events)
+    client.push_text(TEXT_STATE_UUID, raw)
+    (event,) = await events.next()
+    assert event.text == text
+    snapshot = client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[TEXT_STATE_UUID].value == text
+    await client.close()
+
+
 async def test_a_push_before_arming_waits_for_the_stream_and_close_never_flushes_it() -> None:
     """§5.2, §12.4: a push before ``start_updates()`` sets the store only — the arming tables deliver it once.
 

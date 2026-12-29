@@ -1146,7 +1146,10 @@ data without touching logic (WP-R §5.3).
   (SR-7.2): for each element, replace `id` with the marker, and replace
   `name` too (a user-chosen tag name is personal data under SR-7.5; a `0`
   carrying none is left as-is). `userUuid`/`deviceUuid` stay, because uuids
-  may show (SR-7.2), and the documented error sentinels (`00 00 00 00 00 00
+  may show (SR-7.2), but only as a complete recognised id (SR-4.3) or the
+  documented `0`; anything else in those two slots gets the marker, and a
+  member the document does not name is dropped with its key, because both are
+  device text [policy]. The documented error sentinels (`00 00 00 00 00 00
   00 00 E8`/`EE`/`EF`/all-zeros) stay so a failed-learn diagnostic keeps
   its meaning [D v17 p. 91]. A value that does not parse as a JSON array of
   objects is replaced **whole** (fail-safe). State-name matching is

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -34,8 +34,9 @@ from aioloxone.errors import (
 from aioloxone.protocol import auth as auth_module
 from aioloxone.protocol.auth import Authenticated, AuthMachine, Emit
 from aioloxone.protocol.framing import MessageType
-from aioloxone.structure import REDACTION
+from aioloxone.structure import REDACTION, StructureIndex, parse_structure
 from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
+from aioloxone.transport import MiniserverClient
 from aioloxone.transport import session as session_module
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor
 from aioloxone.transport.websocket import WebsocketChannel
@@ -46,6 +47,7 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
 NFC_UUID = "c0ffee30-0001-0002-0304050607080901"
 NFC_CODE_UUID = "c0ffee31-0001-0002-0304050607080902"
+NFC_LEARN_UUID = "c0ffee32-0001-0002-0304050607080903"
 
 
 class MemoryStore:
@@ -258,9 +260,8 @@ async def test_no_refresh_runs_while_the_file_is_outstanding(
 # ---------------------------------------------------------------- credential text states
 
 
-async def test_credential_text_states_are_never_cached_or_delivered_raw(
-    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
-) -> None:
+def _structure_with_reader() -> dict[str, Any]:
+    """Return the default structure plus one NFC reader with a ``lastcode`` state."""
     structure = default_structure()
     room = next(iter(structure["rooms"]))
     structure["controls"][NFC_UUID] = {
@@ -271,7 +272,13 @@ async def test_credential_text_states_are_never_cached_or_delivered_raw(
         "isSecured": False,
         "states": {"lastcode": NFC_CODE_UUID},
     }
-    fake = await fake_factory(spec_config(structure=structure, states=default_states()))
+    return structure
+
+
+async def test_credential_text_states_are_never_cached_or_delivered_raw(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    fake = await fake_factory(spec_config(structure=_structure_with_reader(), states=default_states()))
     client = make_client(fake, http)
     clients.append(client)
     values: list[StateValue] = []
@@ -292,13 +299,94 @@ async def test_credential_text_states_are_never_cached_or_delivered_raw(
     assert all(secret_code != str(state.value) for state in client._states.values())
 
 
+async def test_a_credential_on_the_value_table_is_never_cached_or_delivered_raw(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Contract ordering guarantee 5: the rule is the state's, not the table's that carries it."""
+    fake = await fake_factory(spec_config(structure=_structure_with_reader(), states=default_states()))
+    client = make_client(fake, http)
+    clients.append(client)
+    values: list[StateValue] = []
+    client.subscribe(NFC_CODE_UUID, values.append)
+    await client.connect()
+    await client.start_updates()
+    fake.push(NFC_CODE_UUID, 135790.0)
+    await eventually(lambda: bool(values))
+    assert [value.value for value in values] == [REDACTION]
+    assert values[0].confirmed
+    snapshot = client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[NFC_CODE_UUID].value == REDACTION
+
+
+@pytest.mark.parametrize("raw", ["135790", 135790.0])
+async def test_a_value_cached_before_its_structure_is_redacted_when_the_structure_is_applied(
+    http: aiohttp.ClientSession, raw: float | str
+) -> None:
+    """SR-7.1: the structure classifies a state, so applying one classifies what is cached already."""
+    client = MiniserverClient(http, "http://miniserver.invalid", user="u", password="p", ssl=False)
+    received = datetime.now(UTC)
+    await client._apply_state(NFC_CODE_UUID, StateValue(value=raw, ts=received, confirmed=True))
+    await client._apply_state(NFC_UUID, StateValue(value=1.5, ts=received, confirmed=True))
+    client._apply_structure(parse_structure(_structure_with_reader()))
+    assert client._states == {
+        NFC_CODE_UUID: StateValue(value=REDACTION, ts=received, confirmed=True),
+        NFC_UUID: StateValue(value=1.5, ts=received, confirmed=True),  # any other state stays as it was
+    }
+
+
+def _offline_client(http: aiohttp.ClientSession) -> MiniserverClient:
+    """Return a client that never connects and already applied the default structure."""
+    client = MiniserverClient(http, "http://miniserver.invalid", user="u", password="p", ssl=False)
+    client._apply_structure(parse_structure(default_structure()))
+    return client
+
+
+def _structure_with_learning_reader() -> dict[str, Any]:
+    """Return the reader structure with a learn-result state beside its ``lastcode``."""
+    structure = _structure_with_reader()
+    structure["controls"][NFC_UUID]["states"]["nfcLearnResult"] = NFC_LEARN_UUID
+    return structure
+
+
+async def test_a_learn_result_nested_too_deep_neither_shows_nor_stops_the_reload(http: aiohttp.ClientSession) -> None:
+    """SR-7.2: a cached value the decoder gives up on is marked whole; the reload completes."""
+    client = _offline_client(http)
+    received = datetime.now(UTC)
+    deep = "[" * 100_000 + "]" * 100_000
+    await client._apply_state(NFC_CODE_UUID, StateValue(value=135790.0, ts=received, confirmed=True))
+    await client._apply_state(NFC_LEARN_UUID, StateValue(value=deep, ts=received, confirmed=True))
+    structure = parse_structure(_structure_with_learning_reader())
+    client._apply_structure(structure)
+    assert client._states[NFC_CODE_UUID].value == REDACTION
+    assert client._states[NFC_LEARN_UUID].value == REDACTION
+    assert client.structure is structure
+    assert client._controls[NFC_UUID] is structure.controls[NFC_UUID]
+
+
+async def test_a_structure_that_cannot_be_applied_changes_nothing(
+    http: aiohttp.ClientSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Structure, control index and states are installed together, or none of them is."""
+    client = _offline_client(http)
+    await client._apply_state(NFC_CODE_UUID, StateValue(value=1.5, ts=datetime.now(UTC), confirmed=True))
+    before = (client._structure, client._controls, client._states)
+
+    def broken(*_: object) -> object:
+        raise RuntimeError
+
+    monkeypatch.setattr(StructureIndex, "redact_value", broken)
+    with pytest.raises(RuntimeError):
+        client._apply_structure(parse_structure(_structure_with_reader()))
+    after = (client._structure, client._controls, client._states)
+    assert all(new is old for new, old in zip(after, before, strict=True))
+
+
 # ---------------------------------------------------------------- one floor, two readers
 
 
 @pytest.mark.parametrize("version", ["9.3.2.20", "10.1.9.0", "10.2.0.0", "17.0.9.42"])
 def test_the_two_firmware_floor_refusals_agree(version: str) -> None:
-    from datetime import UTC, datetime
-
     from aioloxone.structure import parse_firmware_version
 
     transport_refuses = False

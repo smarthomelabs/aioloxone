@@ -57,6 +57,7 @@ from aioloxone.testing.corpus import CORPUS_EXPECTED_TYPES, CorpusError, load_co
 from aioloxone.testing.replay import decode_frames
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+UUID_A = "0f1e5a17-2002-4a01-a1b2c3d4e5f62002"
 VECTORS = REPO_ROOT / "docs" / "spec" / "vectors" / "messages.json"
 CORPUS_ROOT = REPO_ROOT / "tests" / "corpus"
 CORPUS_DOC = REPO_ROOT / "docs" / "corpus.md"
@@ -624,3 +625,21 @@ def test_expected_events_reproduces_the_shipped_expected_jsonl(entry: str) -> No
     ]
     emitted = [line for message in decode_frames(corpus.frames) for line in expected_events(message)]
     assert emitted == recorded
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        TextReply(text="MARKER"),
+        TextFile(text="MARKER"),
+        TextTable(entries=(TextEntry(uuid=UUID_A, icon_uuid=UUID_A, text="MARKER"),)),
+        ValueTable(entries=(StateEntry(uuid=UUID_A, value=135790.0),)),
+    ],
+)
+def test_no_carrier_prints_its_payload(message: Message) -> None:
+    """auth §9.1, structure SR-7.2: a raw body or table never prints, not even inside its container."""
+    rendered = repr(message)
+    assert "MARKER" not in rendered
+    assert "135790" not in rendered
+    if isinstance(message, TextTable | ValueTable):
+        assert UUID_A in rendered  # uuids may show
