@@ -236,9 +236,10 @@ report a serial for discovery. Its value alone cannot authenticate a device.
 The CLI has no serial option. For TLS it requires a hostname, even with
 `--no-verify`. See [migration guidance](transport.md#migrating-direct-tls-connections).
 
-[P, §2.5] With a default `Authorization` header or HTTP auth on the shared
-session, a probe or public-key redirect to another origin fails with
-`url-choice` before the next request. The session defaults are unchanged.
+[P, §2.5] If the shared session sets `auth=` or a default `Authorization`,
+`Cookie` or `Proxy-Authorization` header, a probe or public-key redirect to
+another origin fails with `url-choice` before the next request. The session
+defaults are unchanged.
 
 [P, §2.6] After the websocket handshake, the client checks the socket
 against the planned TLS mode. A mismatch closes the socket and raises

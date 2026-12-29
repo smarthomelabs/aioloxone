@@ -174,9 +174,10 @@ every redirect of the API-key probe and public-key GET before following it.
 A GET that starts with HTTPS must stay on HTTPS, and `ssl=False` cannot
 redirect to HTTPS. A conflict raises `url-choice`. Automatic HTTP discovery
 can change scheme. Apply §2.6 before each secure hop, including the first one.
-If the session has a default `Authorization` header or default HTTP auth,
-refuse a change of origin (scheme, host or effective port) with `url-choice`
-before the next GET. Compare the target after any TLS hostname rebuild.
+If the session sets `auth=` or a default `Authorization`, `Cookie` or
+`Proxy-Authorization` header, refuse a change of origin (scheme, host or
+effective port) with `url-choice` before the next GET. Compare the target
+after any TLS hostname rebuild.
 Leave the session defaults intact. Same-origin redirects remain allowed.
 When the API-key probe is served through a Loxone cloud address, the served URL
 redirects to the device's own address, and the redirect can change
@@ -197,7 +198,8 @@ probe reports TLS available [X, `modules/WebSocket.js`, `_resolveHost`].
 websocket must be dialled at a resolved target **before** connecting
 [D R4 §2.3]. [P] aiohttp can follow redirects during the handshake.
 Before key exchange, require TLS on the open socket for `wss` and plain
-transport for `ws`. Close a mismatched socket and raise `url-choice`.
+transport for `ws`. Close a mismatched socket and raise `url-choice`
+without waiting for the peer to acknowledge the close frame.
 This checks only the final transport. It cannot detect a `wss` to `wss`
 redirect or an intermediate change of scheme. Resolution order, each
 step a pure URL decision plus one HTTP GET through the injected session

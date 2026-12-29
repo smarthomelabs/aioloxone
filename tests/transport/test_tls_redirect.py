@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -98,3 +99,40 @@ async def test_plain_websocket_refuses_a_tls_redirect(serve: Any, http: aiohttp.
     with pytest.raises(LoxoneConnectionError) as caught:
         await WebsocketChannel.open(http, ws_url(plain.scheme, plain.host, plain.port), ssl=context, clock=clock)
     assert caught.value.reason == "url-choice"
+
+
+async def test_websocket_mismatch_does_not_wait_for_close_reply(
+    serve: Any, http: aiohttp.ClientSession, tmp_path: Path
+) -> None:
+    """[P] A silent peer cannot delay the §2.6 refusal past the open timeout."""
+    server, context = _contexts(tmp_path)
+    received: asyncio.Future[aiohttp.WSMsgType] = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+
+    async def silent(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(protocols=("remotecontrol",), autoclose=False)
+        await ws.prepare(request)
+        received.set_result((await ws.receive()).type)
+        await release.wait()
+        return ws
+
+    peer = web.Application()
+    peer.router.add_get("/ws/rfc6455", silent)
+    plain = await serve(peer)
+
+    async def redirect(request: web.Request) -> web.Response:
+        raise web.HTTPFound(location=http_url(plain, request.path))
+
+    app = web.Application()
+    app.router.add_get("/ws/rfc6455", redirect)
+    tls = await serve(app, ssl_context=server)
+    try:
+        async with asyncio.timeout(2):
+            with pytest.raises(LoxoneConnectionError) as caught:
+                await WebsocketChannel.open(
+                    http, ws_url(tls.scheme, tls.host, tls.port), ssl=context, clock=ManualClock(), open_timeout=1
+                )
+            assert caught.value.reason == "url-choice"
+            assert await received is aiohttp.WSMsgType.CLOSE
+    finally:
+        release.set()

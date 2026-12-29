@@ -365,9 +365,11 @@ to the same device from it, never from your own host string.
 
 [P] Each bootstrap redirect is checked before the next request. An HTTPS
 downgrade or a TLS redirect with `ssl=False` raises `url-choice`.
-A session with default HTTP authorization also refuses a change of scheme,
-host or effective port with `url-choice`. Use a session without default
-authorization if bootstrap must redirect to another origin.
+If the session sets `auth=` or a default `Authorization`, `Cookie` or
+`Proxy-Authorization` header, a change of scheme, host or effective port
+also raises `url-choice`. Use a session without those defaults if bootstrap
+must redirect to another origin. Cookies in the session's cookie jar still
+follow aiohttp's normal scoping rules.
 The session adopts the final permitted probe URL's scheme, host and port
 for the websocket [I, F#11].
 

@@ -73,6 +73,7 @@ _LOGGER: Final = logging.getLogger(__name__)
 
 _CODE_OK: Final[int] = 200
 _MAX_REDIRECTS: Final[int] = 10  # aiohttp's default limit
+_CREDENTIAL_HEADERS: Final = ("Authorization", "Cookie", "Proxy-Authorization")
 
 #: transport §3.6 rows 1-8: one class per status, the single place this layer
 #: names a class for an HTTP reply [P on D v16 p. 9, 34]. Row 9 (transport
@@ -352,10 +353,11 @@ class HttpApi:
                         base, location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain
                     )
                     # A fresh GET reapplies session defaults. Never mutate the caller's headers (§2.5) [P].
-                    if ("Authorization" in self._session.headers or self._session.auth is not None) and (
-                        apply_redirect_target(base) != apply_redirect_target(url)
-                    ):
-                        message = "cannot follow a bootstrap redirect with session authorization across origins"
+                    has_credentials = self._session.auth is not None or any(
+                        name in self._session.headers for name in _CREDENTIAL_HEADERS
+                    )
+                    if has_credentials and apply_redirect_target(base) != apply_redirect_target(url):
+                        message = "cannot follow a bootstrap redirect with session credentials across origins"
                         raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
         message = "too many bootstrap redirects"
         raise aiohttp.ClientError(message)

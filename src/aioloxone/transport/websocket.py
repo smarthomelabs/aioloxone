@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
@@ -278,7 +279,11 @@ class WebsocketChannel:
             raise LoxoneConnectionError(message) from exc
         # aiohttp can follow redirects during the upgrade. Check before key exchange (§2.6) [P].
         if (ws.get_extra_info("ssl_object") is not None) != (urlsplit(url).scheme == "wss"):
-            await ws.close()
+            # Start the close frame, then cancel at the first suspension. aiohttp
+            # closes the connection on cancellation without waiting for a reply.
+            with suppress(TimeoutError):
+                async with asyncio.timeout(0):
+                    await ws.close()
             message = "the websocket transport conflicts with the TLS choice"
             raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
         return cls(ws, clock=clock, keepalive_interval=keepalive_interval, read_timeout=read_timeout)

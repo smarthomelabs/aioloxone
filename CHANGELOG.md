@@ -22,11 +22,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   request to HTTP. Redirects that conflict with an explicit TLS context
   or `ssl=False` fail with `url-choice` before the next request (SL-3).
 - Bootstrap redirects to another origin now stop with `url-choice` when
-  the shared session has default HTTP authorization. This prevents a
-  second server from receiving those credentials.
+  the shared session sets `auth=` or a default `Authorization`, `Cookie` or
+  `Proxy-Authorization` header. To follow these redirects, use a session
+  without those defaults so the second server cannot receive them.
 - If a websocket redirect changes the final TLS mode, the client now
-  closes the socket before login and raises `url-choice`. Redirects that
-  end in the original mode remain undetected (SL-3).
+  closes the socket before login and raises `url-choice` without waiting
+  for a close reply. Redirects that end in the original mode remain
+  undetected (SL-3).
 - When using `remote_serial`, omit `ssl` or pass a TLS context. The client
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests

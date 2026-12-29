@@ -337,3 +337,37 @@ restored: 98 passed in 0.80s
 direct: 367 passed in 1.66s
 expanded: 405 passed in 4.32s
 ```
+
+## Round 3
+
+Base `0ac4c37`. Both changes are uncommitted for the orchestrator.
+
+STEP 1 READY: [P, §2.5] Both bootstrap GETs refuse cross-origin redirects
+with default `Authorization`, `Cookie`, `Proxy-Authorization` or `auth=`.
+Same-origin hops retain the header and the session defaults stay intact.
+Updated the spec, contract, transport guide and Unreleased changelog.
+
+STEP 2 READY: [P, §2.6] A TLS mismatch raises `url-choice` without waiting
+for a close reply. The silent peer test confirms it receives a close frame.
+
+- Non-vacuous: reverting the header check fails `test_default_authorization_stops_at_an_origin_change` for `Cookie` and `Proxy-Authorization` on both routes.
+- Non-vacuous: reverting the no-wait close fails `test_websocket_mismatch_does_not_wait_for_close_reply` at the two-second guard.
+
+Offline pytest used local socket pairs for the HTTP and TLS redirect modules.
+The direct selection covered routing, vectors, policy, contract, errors and
+the CLI notice. Full loopback tests, coverage, prek and CI remain with the
+orchestrator. The clean-room restriction excludes the reference comparison.
+
+```text
+uv run --frozen --no-sync ruff check
+All checks passed!
+uv run --frozen --no-sync ruff format --check
+206 files already formatted
+uv run --frozen --no-sync mypy
+Success: no issues found in 205 source files
+pytest -p no:cacheprovider --no-cov -q [selections]
+0ac4c37 source restored temporarily: 5 failed, 2 passed in 2.22s
+fixes restored: 7 passed in 0.19s
+HTTP and TLS redirect modules: 43 passed in 2.35s
+direct: 347 passed in 1.92s
+```

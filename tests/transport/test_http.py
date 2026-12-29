@@ -100,8 +100,9 @@ def test_unusable_bootstrap_redirect_is_refused(location: str) -> None:
 
 
 @pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
+@pytest.mark.parametrize("header", ["Authorization", "Cookie", "Proxy-Authorization"])
 async def test_default_authorization_stops_at_an_origin_change(
-    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str
+    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str, header: str
 ) -> None:
     """[P] A new port is a new origin even after a same-origin redirect (§2.5)."""
     other = web.Application()
@@ -112,19 +113,19 @@ async def test_default_authorization_stops_at_an_origin_change(
         raise web.HTTPFound(location="/second")
 
     async def second(request: web.Request) -> web.Response:
-        assert "Authorization" in request.headers
+        assert header in request.headers
         raise web.HTTPFound(location=http_url(destination, "last"))
 
     app = web.Application()
     app.router.add_get(f"/{path}", first)
     app.router.add_get("/second", second)
     api = await _api(serve, http, app)
-    http.headers["authorization"] = "synthetic"
+    http.headers[header.lower()] = "synthetic"
     with pytest.raises(LoxoneConnectionError) as caught:
         await api.get_text(path)
     assert caught.value.reason == "url-choice"
     assert request_log.paths == [f"/{path}", "/second"]
-    assert http.headers["Authorization"] == "synthetic"
+    assert http.headers[header] == "synthetic"
 
 
 @pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
