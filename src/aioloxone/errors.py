@@ -86,6 +86,7 @@ class ErrorReason(StrEnum):
     SALT_UNUSABLE = "salt-unusable"
     SECURED_CONTROL = "secured-control"
     SECURED_QUEUE_EXPIRY = "secured-queue-expiry"
+    SERIAL_MISMATCH = "serial-mismatch"
     STRUCTURE_FILE = "structure file"
     TEXT_NOT_UTF8 = "text-not-utf8"
     TIMEOUT = "timeout"
@@ -222,8 +223,9 @@ class LoxoneTokenError(LoxoneAuthError):
     The Miniserver answers ``477`` (invalid token) per lxcommunicator [X];
     whether a fw 17 device ever sends it is unverified (LC-A.2-1 in
     ``LIVE-CHECKS.md``). Policy [D]/[X]: treat 477 like 401 and
-    reauthenticate with the password; a *refresh* that fails for connection
-    reasons never kills the stored token.
+    reauthenticate when a password is available. Token-only sessions raise
+    this error on a dead token [P, auth §4.7]. A *refresh* that fails for
+    connection reasons never kills the stored token.
     """
 
 

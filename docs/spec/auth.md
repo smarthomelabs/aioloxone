@@ -541,9 +541,20 @@ diagram of §1.** Applies to `checktoken`, `authwithtoken` and
   rows; a change lands in all three places, which is why
   `vectors/auth-machine.json` pins each one (WP-R §5.3, stated twice).
 
-4.8 **Kill policy.** `killtoken` is sent **only** when the user removes
-the integration — never on reload, never on errors, never after failed
-refreshes [P — owner decision D7]. Documented form
+[P] **Token-only exception to the diagram and §4.10.** With
+`password=None`, a pass without a token fails before key exchange. If the
+token is forgotten during the exchange, a successful reply ends the pass
+in `FAILED` with `LoxoneTokenError` (`token-invalid`). A dead
+token (second 401 or 477) is dropped as above, but the next state is
+`FAILED` with `LoxoneTokenError` (`token-invalid`). No password challenge
+or acquisition is sent. This applies to login, check, refresh and restart.
+The fresh-key retry and all other failure classifications stay unchanged.
+
+4.8 **Kill policy.** [P — owner decision D7, revised 2026-12-29]
+An explicit best-effort `killtoken` is allowed on entry removal, for an
+unused validation token or for a superseded token of this client. Never
+revoke another integration's token, on ordinary reload, on errors or
+after a failed refresh. Documented form
 `jdev/sys/killtoken/{tokenHash}/{user}`, `tokenHash = HMAC(key, token)`
 [D v16 p. 32], on `fenc` (§7.6), **immediately preceded by its own
 `getkey`** like every other token command (§4.4a) — the machine never
@@ -707,7 +718,7 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `acquire.close` | ACQUIRING | close | IDLE | fail the pass | `connection-lost`, connection class |
 | `authenticated.refresh-due` | AUTHENTICATED | clock: refresh point reached (§4.6) | TOKEN_KEY | send `getkey` **fenc** (authenticated socket — §7.6), purpose `refresh` | — |
 | `authenticated.check-requested` | AUTHENTICATED | upper layer asks for a token check | TOKEN_KEY | send `getkey` **fenc** (§7.6), purpose `check` — only ever legal here (§4.4) | — |
-| `authenticated.kill-requested` | AUTHENTICATED | the user removed the integration (§4.8) | TOKEN_KEY | send `getkey` **fenc** (§7.6), purpose `kill` | — |
+| `authenticated.kill-requested` | AUTHENTICATED | explicit revocation (§4.8) | TOKEN_KEY | send `getkey` **fenc** (§7.6), purpose `kill` | — |
 | `authenticated.close` | AUTHENTICATED | any other close | IDLE | token kept, reconnect | `connection-lost`, connection class |
 | `authenticated.stray-reply` | AUTHENTICATED | any auth reply with nothing outstanding | AUTHENTICATED | diagnostic only (§4.10 rule above); **no** `Authenticated` — the state was never left | `reply-in-wrong-state` |
 | `refreshing.200` | REFRESHING | `refreshjwt` 200 | AUTHENTICATED | store new token, `validUntil`, `unsecurePass`, `tokenRights` when present (§9.2, T-32); emit `TokenChanged`; `refresh_failures = 0` — the **only** reset of the per-session counter (§4.6); emit `Authenticated` | — |
@@ -720,7 +731,7 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `refreshing.fail-close` | REFRESHING | close | IDLE | token kept, `refresh_failures += 1`; when this increment fills the quota, `refreshing.failures-exhausted` applies **instead** — one `Fail`, reason `token-refresh-failed` (owner ruling 2026-11-07, closes T-70's counting question) | `connection-lost`, connection class |
 | `refreshing.failures-exhausted` | REFRESHING | `refresh_failures == TOKEN_REFRESH_MAX_FAILURES` | FAILED | fail the attempt with the token **kept**; the transport reports `RECONNECTING`, **never** `AUTH_REQUIRED` (§4.6) | `token-refresh-failed`, connection class |
 | `failed.new-pass` | FAILED | `start` — the transport begins a new pass | **KEY_EXCHANGE** | send `keyexchange` plain; reset the **per-pass** counters; the per-session `refresh_failures` carries over (T-16: FAILED + `start` behaves as `idle.start` does — landing back in `IDLE` first would need a second input no transport sends) | — |
-| `idle.kill-requested` | IDLE **or** FAILED | kill request (§4.8) with the user having removed the integration, on a machine holding a token but with no socket and nothing outstanding | state unchanged | **send nothing** — there is no socket to carry `killtoken`; discard the local token copy and emit `TokenKilled`; the server-side token ages out on its own (T-70) | — |
+| `idle.kill-requested` | IDLE **or** FAILED | kill request (§4.8) on a machine holding a token but with no socket and nothing outstanding | state unchanged | **send nothing** — there is no socket to carry `killtoken`; discard the local token copy and emit `TokenKilled`; the server-side token ages out on its own (T-70) | — |
 | `failed.any-other` | FAILED | any other input | FAILED | diagnostic only | — |
 
 Every row is a case in `vectors/auth-machine.json`, and further cases pin
@@ -1125,7 +1136,7 @@ row names [P — contract v1 §Errors].
 | machine reason | raised / signalled as | `AuthRequired` reason | why |
 |---|---|---|---|
 | `credentials-rejected` | `LoxoneInvalidCredentialsError` | `invalid-credentials` | the password itself was refused after a real challenge (§4.7) |
-| `token-invalid` | fallback login succeeded → **nothing**; answered-and-refused or absent → `LoxoneTokenError` | `token-invalid` **only** when the §4.7 fallback login also failed | a dead token that a password login healed is not the user's problem |
+| `token-invalid` | fallback login succeeded → **nothing**; answered-and-refused or absent → `LoxoneTokenError` | `token-invalid` **only** when the §4.7 fallback failed or was unavailable | a dead token that a password login healed is not the user's problem |
 | `user-blocked` (close 4003) | `LoxoneUserBlockedError` | `user-blocked` | fatal, retry extends the lockout (§8.1) |
 | `user-disabled` (close 4006, or LL `423` on a token command — T-31) | `LoxoneUserDisabledError` | `user-disabled` | fatal from either carrier; the mapping is identical on purpose |
 | `token-rights-denied` (403 on `getjwt`) | `LoxoneAuthError` | **none** | the *rights config* rejects this client — re-authenticating changes nothing; surface as a repair hint |
@@ -1148,6 +1159,10 @@ visualisation hashes, the `ios`/`checkuservisupwd` secured-command hash
 `***`), JWT text, the fetched public key (§2.6), and the
 `getkey2`/`getvisusalt` reply contents [P — contract v1 + `LIVE-CHECKS`
 redaction discipline].
+
+[P] `Command` and `SecuredRequest` omit the action from their repr.
+Shareable payloads mark both action fields and the secured code with
+`[redacted]`. These rules do not change the outbound action.
 
 9.2 The persisted token object carries the token (persistence needs it),
 `validUntil`, `hashAlg`, the `unsecurePass` flag, and — since WP-G.11
@@ -1230,7 +1245,7 @@ and "new" rows are additive surface under CG-5 (WP-G.10's gate list):
   [P].
 * **Never-kill invariant made structural**: no code path from the
   refresh or connection-failure branches reaches the kill builder; only
-  the explicit entry-removal entry point does (§4.6–§4.8) — a test of
+  the explicit revocation entry point does (§4.6–§4.8) — a test of
   unreachability, not a comment [P].
 * **Marked unknowns**: every rule above that rests on an unrun check is
   tagged with its id (`LC-A.2-1`, `LC-A.4-1`, `LC-A.4-2`, `LC-A.5-1`,

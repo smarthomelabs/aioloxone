@@ -63,7 +63,7 @@ async def _connected(fake: FakeMiniserver, http: aiohttp.ClientSession, clients:
     return client
 
 
-async def test_a_probe_redirect_is_adopted(
+async def test_a_direct_probe_refuses_a_relay(
     fake: FakeMiniserver, http: aiohttp.ClientSession, serve: Any, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -77,10 +77,12 @@ async def test_a_probe_redirect_is_adopted(
     relay_target = await serve(app)
     client = make_client(fake, http, host=f"127.0.0.1:{relay_target.port}", ssl=None)
     clients.append(client)
-    await client.connect()
-    assert client.target.port == int(fake.url.rsplit(":", 1)[1])
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await client.connect()
+    assert caught.value.reason == "url-choice"
+    assert not fake.sent
     ours = "\n".join(record.getMessage() for record in caplog.records if record.name.startswith("aioloxone"))
-    assert "the probe adopted another dial target" in ours
+    assert "the probe adopted another dial target" not in ours
     assert "127.0.0.1" not in ours
 
 

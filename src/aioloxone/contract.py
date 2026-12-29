@@ -206,7 +206,7 @@ class Command:
 
     Args:
         uuid: The control's command uuid.
-        action: The action word, built by the typed command builders. The
+        action: The action word, omitted from repr and marked in shareable payloads [P]. The
             empty string is a legal action: it is the whole action segment of
             a *cleared* ``TextInput`` — the value itself is the segment, and
             ``""`` is a sendable segment, not "no command"
@@ -219,7 +219,7 @@ class Command:
     """
 
     uuid: str
-    action: str
+    action: str = field(repr=False)
     verify: VerifySpec | None = None
 
     def __post_init__(self) -> None:
@@ -1202,6 +1202,7 @@ def _library_records() -> frozenset[type]:
     from aioloxone.controls.security import NfcAccessEvent  # noqa: PLC0415 - see above
     from aioloxone.controls.shading import Central  # noqa: PLC0415 - see above
     from aioloxone.controls.system import MessageCenter  # noqa: PLC0415 - see above
+    from aioloxone.protocol.auth import SecuredRequest  # noqa: PLC0415 - protocol imports this module
     from aioloxone.protocol.crypto import Salt, SessionKey  # noqa: PLC0415 - protocol imports this module
     from aioloxone.structure.locks import Restrictions  # noqa: PLC0415 - see above
     from aioloxone.structure.model import (  # noqa: PLC0415 - see above
@@ -1241,6 +1242,7 @@ def _library_records() -> frozenset[type]:
             Restrictions,
             Room,
             Salt,
+            SecuredRequest,
             SessionKey,
             StatisticInfo,
             StatisticOutput,

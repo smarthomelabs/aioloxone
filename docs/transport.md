@@ -34,7 +34,7 @@ For another TLS port use an explicit HTTPS URL, or the standalone probe's
 If you connect by IP, pass `expected_serial=` from trusted configuration
 to both calls. Colons and ASCII case do not affect the comparison or the
 TLS hostname. The client builds that name before the first secure
-request, including redirects and automatic upgrades. A missing serial
+request, including automatic upgrades. A missing serial
 at that point raises `tls-target-no-serial`.
 You can also configure a hostname covered by the device certificate.
 
@@ -49,7 +49,8 @@ client = MiniserverClient(
 
 Never take `trusted_serial` from an unauthenticated discovery response.
 Every direct probe must match the configured identity or the client
-raises `url-choice` before requesting the public key. An automatic HTTP
+raises `serial-mismatch` before requesting the public key. This closes
+the session even on a supervised reconnect. An automatic HTTP
 probe can still select plain transport. Use an explicit HTTPS URL or
 TLS context if your application requires TLS.
 
@@ -98,12 +99,28 @@ await client.start_updates()  # enablebinstatusupdate; returns once the value an
   waits for the first and sends nothing; a later call is a no-op.
 * `close()` is idempotent and latching, ends with
   `ConnectionChanged(CLOSED)`, and never kills the token. `kill_token()` is
-  the separate, explicit call for an entry that is being removed — **call it
+  the explicit call for entry removal or an unused validation or superseded
+  token of your own client (auth §4.8) — **call it
   before `close()`**: it needs the open pass to reach the device, and after
   `close()` it only discards the local copy (the server-side entry then ages
   out). Home Assistant's remove-entry hook runs after unload, so the
   integration kills the token in its unload path when the entry is being
   removed, or opens a short pass for it.
+
+For a short cleanup pass use the original connection settings. An invalid
+stored token raises `LoxoneTokenError` without attempting password login.
+Revocation is best effort. Acknowledgement alone cannot prove removal [O].
+
+```python
+cleanup = MiniserverClient.token_only(
+    session, host, user=user, token=stored, expected_serial=trusted_serial, ssl=context
+)
+try:
+    await cleanup.connect()
+    await cleanup.kill_token()
+finally:
+    await cleanup.close()
+```
 
 A consumer without a platform split makes one call:
 
@@ -115,8 +132,9 @@ await client.run()   # connect(), start_updates(), then supervise until close() 
 except a credentials rejection (401), which enters the supervisor's 401 window
 below like on any later pass (owner ruling 2026-11-11) — and later only a fatal row's error (`LoxoneUserBlockedError`,
 `LoxoneUserDisabledError`, `LoxoneInvalidCredentialsError` past the 401 window)
-or a defect of the library. It returns after `close()`; cancelling it closes the
-session.
+or a defect of the library. A serial mismatch or a token-only refusal also
+ends supervision. After `CONNECTED`, even on the first pass, a defect emits
+`CLOSED` before `run()` raises. Cancelling `run()` closes the session.
 
 ## The supervisor
 
@@ -157,6 +175,7 @@ This table is generated from `POLICY_ROWS`; a test fails when the two differ.
 | close 4003 | no | yes | - | no | no | `auth_required` | `user-blocked` | `LoxoneUserBlockedError` | `info` |
 | close 4006 | no | yes | - | no | no | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
 | LL 423 | no | yes | - | no | no | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| token-only refusal | no | yes | - | no | no | `auth_required` | `token-invalid` | `LoxoneTokenError` | `info` |
 | close 4004/4005 | yes | no | 0 | yes | no | - | - | - | `info` |
 | close 4007 | yes | no | 60 | no | no | `connection_changed` | `firmware-update` | - | `info` |
 | close 4008 / LL 901 | yes | no | 0 | no | no | `slots_exhausted` | - | - | `info` |
@@ -246,8 +265,9 @@ The library never stores a token. Every token the Miniserver issues or
 refreshes is delivered once as `TokenChanged` (also during `connect()`); persist
 `event.token` (it carries `client_uuid`). A reconnect reuses the session's
 current token through `authwithtoken`; a token the auth machine finds dead
-(477, or a second 401) is dropped — never killed — and the same pass logs in
-with the password once. `close()` never sends `killtoken`; `kill_token()` does.
+(477, or a second 401) is dropped locally. [P] The same pass attempts
+one login if a password is configured. A token-only session raises
+`LoxoneTokenError` instead. Only explicit `kill_token()` requests revocation.
 
 ## Structure changes
 
@@ -363,20 +383,12 @@ adopted `DataCenter` domain) so the certificate matches. `client.target` is
 the resolved `(host, port, serial, cloud_domain)` record — build any other URL
 to the same device from it, never from your own host string.
 
-[P] Each bootstrap redirect is checked before the next request. An HTTPS
-downgrade or a TLS redirect with `ssl=False` raises `url-choice`.
-If the session sets `auth=` or a default `Authorization`, `Cookie` or
-`Proxy-Authorization` header, a change of scheme, host or effective port
-also raises `url-choice`. Use a session without those defaults if bootstrap
-must redirect to another origin. Cookies in the session's cookie jar still
-follow aiohttp's normal scoping rules.
-The session adopts the final permitted probe URL's scheme, host and port
-for the websocket [I, F#11].
-
-[P] aiohttp may follow redirects during the websocket handshake. If the
-final socket uses a different TLS mode, the client closes it and raises
-`url-choice` before key exchange. This cannot detect a `wss` to `wss`
-redirect or any intermediate hop.
+[P] A probe or public-key redirect must keep the scheme, host and effective
+port on every hop. This also applies after cloud resolution. Use
+`remote_serial` for cloud resolution instead of a direct relay address.
+An HTTPS cloud lookup cannot lead to a plain device request. Websocket
+upgrades and signed reads never follow redirects. An unsafe bootstrap
+redirect or a websocket redirect raises `url-choice` before another request.
 
 ## Errors
 
@@ -388,7 +400,7 @@ redirect or any intermediate hop.
 | HTML 404 page | `LoxoneUnsupportedError(reason="route-unknown")` |
 | device file over `MAX_FETCH_BYTES` | `LoxoneProtocolError(reason="oversize-body")`, refused before the body is read |
 | firmware below 10.2 | `LoxoneUnsupportedError(reason="firmware-below-floor")`, before the socket opens |
-| bad address or contradiction | `LoxoneConnectionError` with `reason` `url-scheme`, `url-host`, `url-choice`, `probe-reply-unparsable`, `remote-status-<n>`, `remote-port-closed` or `tls-target-no-serial` |
+| bad address or contradiction | `LoxoneConnectionError` with `reason` `url-scheme`, `url-host`, `url-choice`, `serial-mismatch`, `probe-reply-unparsable`, `remote-status-<n>`, `remote-port-closed` or `tls-target-no-serial` |
 | close 4003 / 4006 | `LoxoneUserBlockedError` / `LoxoneUserDisabledError` (on a later pass: the policy table above) |
 
 The same table is `aioloxone.transport.http.HTTP_STATUS_ERRORS`.

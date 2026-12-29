@@ -21,7 +21,7 @@ carries), ``LC-F.7-3`` (the shape of a ``getkey`` reply), ``LC-G.11-1`` (whether
 Two invariants hold structurally, not by comment:
 
 * **never kill after a refresh or a connection failure.** Only the explicit
-  entry-removal entry point :meth:`AuthMachine.request_kill` reaches
+  revocation entry point :meth:`AuthMachine.request_kill` reaches
   :func:`aioloxone.protocol.commands.killtoken`; no failure branch does (§4.6,
   §4.8). A test walks every failure branch and asserts it (auth.md
   §Improvements: "a test of unreachability, not a comment").
@@ -506,7 +506,7 @@ class AuthMachine:
         self,
         *,
         user: str,
-        password: str,
+        password: str | None,
         firmware_version: tuple[int, ...] | None = None,
         permission: int = const.TOKEN_PERMISSION,
         client_uuid: str = const.CLIENT_UUID,
@@ -514,7 +514,7 @@ class AuthMachine:
     ) -> None:
         """Configure one client identity (§4.2, §4.3).
 
-        ``password`` is the login password: held for the hash chain of §3.2, never
+        ``None`` selects token-only authentication (§4.7) [P]. The password is held for the §3.2 hash chain, never
         leaving this object, appearing in no ``repr``, message or diagnostic
         (§9.1). ``permission`` is 4 = app permission, the fixed request value of
         owner decision D7 (§4.2); whether permission 4 keeps its documented
@@ -682,6 +682,8 @@ class AuthMachine:
             return [Fail(error=unsupported)]
         if token is not None:
             self._adopt(token)
+        if self._password is None and self._token is None:
+            return self._fail_pass(LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID))
         self._state = AuthState.KEY_EXCHANGE
         return [self._send("keyexchange", keyexchange)]
 
@@ -776,7 +778,7 @@ class AuthMachine:
         return self._request_key("check", now)
 
     def request_kill(self, now: datetime) -> list[Action]:
-        """Discard the server-side token entry: the user removed the integration (§4.8).
+        """Request best-effort revocation of this client's token (§4.8).
 
         The **only** door to ``killtoken``. On an authenticated socket it is a
         token command like any other, so its own ``getkey`` precedes it (§4.4a).
@@ -825,6 +827,8 @@ class AuthMachine:
             self._public_key_failures = 0
             if self._token is not None:
                 return self._request_key("token-auth", now)
+            if self._password is None:
+                return self._fail_pass(LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID))
             self._state = AuthState.GET_KEY
             return [self._send("getkey2", command_builders.getkey2(self._encoded_user()))]
         if code == _CODE_UNAUTHORIZED:
@@ -934,6 +938,8 @@ class AuthMachine:
     def _get_key_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
         """Hash with the challenge and send ``getjwt`` (§3.2, ``get-key.200``)."""
         del now  # the login chain of §3.2 reads no instant
+        if self._password is None:
+            return self._fail_pass(LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID))
         if code != _CODE_OK:
             return self._fail_pass(LoxoneConnectionError(reason=ErrorReason.KEY_REQUEST_REJECTED, code=code))
         if not isinstance(reply, LLResponse):  # pragma: no cover - §7.4 routes by the
@@ -1043,6 +1049,8 @@ class AuthMachine:
         self._recorded_error = LoxoneTokenError(reason=ErrorReason.TOKEN_INVALID, code=code)
         self._token = None
         self._next_refresh = None
+        if self._password is None:
+            return self._fail_pass(self._recorded_error)
         self._password_logins += 1
         self._state = AuthState.GET_KEY
         self._purpose = None
@@ -1374,6 +1382,7 @@ def _as_int(value: object) -> int:
 class SecuredRequest:
     """A queued state change for a control flagged *secured* (§6.4).
 
+    [P] The action and code are omitted from repr and marked in shareable payloads (§9.1).
     The queue stores *requests*, never half-built commands, because the hash
     exists only once the salt reply lands. ``code`` is the visualisation password
     — the *handle* the queue holds for it — and carries ``repr=False``: the
@@ -1383,7 +1392,7 @@ class SecuredRequest:
     """
 
     uuid: str
-    action: str
+    action: str = field(repr=False)
     code: str = field(repr=False)
     created: datetime
 

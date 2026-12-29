@@ -287,8 +287,9 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   the token still kept (`auth.py:_close`, `_refresh_exhausted`). **A failed
   refresh never sends `killtoken`** (AGENTS.md invariant).
 - **Invalid token** (§4.7, one table): second `401` or `477` → the token
-  is **dropped locally, never killed**, and exactly one password login
-  runs in the pass; `477` itself is unverified on firmware 17 —
+  is **dropped locally, never killed**. [P] A password session attempts one
+  password login. `MiniserverClient.token_only()` raises `LoxoneTokenError`
+  instead. `477` itself is unverified on firmware 17 —
   LC-A.2-1, and the table is the single place to extend. **`423` is a
   third kind**: the requesting *user* is disabled, a user fact and not a
   token fact, so the token is **kept** and the attempt ends in `FAILED`
@@ -312,8 +313,9 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   below the limit re-enters `AUTHENTICATED`, and the code follows those
   two. Recorded in `docs/rework/reports/WP-L.6.md`.
 - **Kill policy** (§4.8): `request_kill` is the only door to
-  `killtoken`, called **only** when the user removes the integration —
-  never on reload, errors or failed refreshes. On an authenticated
+  `killtoken`. [P] Use it on removal or for your own unused validation
+  or superseded token. Ordinary reloads, errors and failed refreshes
+  never trigger it. On an authenticated
   socket its own `getkey` precedes it (the old "run one `getkey2`
   first" escape hatch for a lost key is **gone** — every token command
   rides a fresh key). **The order is part of the rule:** the machine

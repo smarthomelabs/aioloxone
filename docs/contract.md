@@ -115,8 +115,11 @@ delivery when it subscribes, in order.
   exchange, authentication, the version token and the structure (cached by
   `lastModified`). It raises `LoxoneAuthError` / `LoxoneConnectionError`;
   after a raise nothing keeps running. It sends no
-  `enablebinstatusupdate` and emits no `ConnectionChanged`; the one thing it
-  delivers is the login's `TokenChanged`, before it returns or raises.
+  `enablebinstatusupdate`. It delivers the login's `TokenChanged` before
+  returning or raising. A direct identity mismatch also emits `CLOSED`.
+- [P] A library defect after the first `CONNECTED` closes the session and
+  emits `ConnectionChanged(CLOSED)` once, including on the first pass.
+  `run()` raises the original exception after delivery.
 - `start_updates()` arms the push stream: `enablebinstatusupdate`, then the
   pass's first `ConnectionChanged(CONNECTED)` once the initial tables are in
   (§Ordering guarantees 1). It is idempotent; once called, every later
@@ -155,6 +158,14 @@ delivery when it subscribes, in order.
 - Construction (injected `aiohttp.ClientSession`, host, credentials,
   `ssl`, `token_store`) is defined by A.6; this contract describes what a
   session *does*, not how you build one.
+
+[P] `MiniserverClient.token_only(session, host, *, user, token, ssl=None,
+expected_serial=None, remote_serial=None, client_uuid=None)` returns a client
+using the supplied `TokenData` and `password=None`. No pass can fall back to
+a password. A dead token raises `LoxoneTokenError` with `token-invalid` from
+`connect()` or ends supervision with `AuthRequired` and the same error.
+Use `connect()`, explicit best-effort `kill_token()`, then `close()` in
+`finally` for revocation under auth §4.8. No update stream is needed.
 
 `StructureStore` is the persistent structure cache, one seam like
 `token_store`:
@@ -202,7 +213,7 @@ answers the typed record `aioloxone.transport.MiniserverClient.probe` carries:
 `aiohttp.ClientSession` and the same §2.3 `ssl` value as the constructor, so a
 TLS choice means the same thing in both places, and its configuration refusals
 are the same `LoxoneConnectionError` (`url-scheme`, `url-host`, `url-choice`,
-`tls-target-no-serial`).
+`tls-target-no-serial`, `serial-mismatch`).
 
 Both `probe()` and each direct session pass apply §2.3 before the first
 request [P]. A caller-built TLS context with a scheme-less address starts
@@ -222,12 +233,14 @@ Supply it from trusted configuration. The client checks the reported
 construction ignore colons and ASCII case. The label must still be a single
 valid DNS label. `ApiKeyInfo.serial` keeps the spelling from the probe.
 `ApiKeyInfo.check_serial(expected_serial)` performs this check and accepts
-`None` when no identity was supplied. A mismatch raises `url-choice`
+`None` when no identity was supplied. A mismatch raises `serial-mismatch`
 without either value in the error, before any public-key request or login.
-The same reason covers combining `expected_serial` with `remote_serial`
+The session emits `ConnectionChanged(CLOSED, reason="serial-mismatch")` and
+stops without retrying. `run()` propagates the `LoxoneConnectionError`.
+`url-choice` covers combining `expected_serial` with `remote_serial`
 or using `ssl=False` with Remote Connect. Both fail before resolution.
 
-For TLS at a bare IP, including a redirect or an automatic upgrade, the
+For TLS at a bare IP, including an automatic upgrade, the
 client builds the certificate hostname **before** sending the first secure
 request. It uses only the configured direct or remote serial. Missing
 identity raises `tls-target-no-serial` instead of trusting an HTTP reply.
@@ -236,15 +249,14 @@ report a serial for discovery. Its value alone cannot authenticate a device.
 The CLI has no serial option. For TLS it requires a hostname, even with
 `--no-verify`. See [migration guidance](transport.md#migrating-direct-tls-connections).
 
-[P, §2.5] If the shared session sets `auth=` or a default `Authorization`,
-`Cookie` or `Proxy-Authorization` header, a probe or public-key redirect to
-another origin fails with `url-choice` before the next request. The session
-defaults are unchanged.
-
-[P, §2.6] After the websocket handshake, the client checks the socket
-against the planned TLS mode. A mismatch closes the socket and raises
-`url-choice` before key exchange. aiohttp can follow handshake redirects.
-This check cannot detect redirects that end in the original TLS mode.
+[P, §§2.5–2.6] Every probe and public-key redirect must preserve the scheme,
+host and effective port. This applies even without session credentials and
+after cloud resolution. Only explicit cloud resolution can select a new
+origin. An HTTPS lookup preserves the HTTPS floor. Signed reads and
+websocket upgrades follow no redirects. An origin change during bootstrap,
+a websocket redirect or a negotiated TLS mismatch raises `url-choice`
+before a second request or key exchange. `HttpApi` still accepts the
+`serial` keyword for compatibility. It cannot authorize a redirect.
 
 [P, §3.6] After the probe, a session checks direct identity first, then
 the firmware floor, then plans the dial. Unsupported firmware raises
@@ -456,9 +468,8 @@ compare equal to the values below.
 string, or `None`.
 
 [P] `URL_CHOICE` covers conflicting TLS or connection options, a refused
-redirect, a websocket TLS mismatch, a direct serial mismatch or an invalid
-serial DNS label (transport §§2.3, 2.5, 2.6). The reason alone cannot
-distinguish a wrong device from a configuration conflict.
+redirect, a websocket TLS mismatch or an invalid
+serial DNS label (transport §§2.3, 2.5, 2.6). `SERIAL_MISMATCH` identifies a direct probe that failed the configured identity check.
 
 Close-policy members also appear on `ConnectionChanged.reason` and
 `AuthRequired.reason`.
@@ -502,6 +513,7 @@ Close-policy members also appear on `ConnectionChanged.reason` and
 | `SALT_UNUSABLE` | `salt-unusable` |
 | `SECURED_CONTROL` | `secured-control` |
 | `SECURED_QUEUE_EXPIRY` | `secured-queue-expiry` |
+| `SERIAL_MISMATCH` | `serial-mismatch` |
 | `STRUCTURE_FILE` | `structure file` |
 | `TEXT_NOT_UTF8` | `text-not-utf8` |
 | `TIMEOUT` | `timeout` |
@@ -521,6 +533,15 @@ Close-policy members also appear on `ConnectionChanged.reason` and
 | `USER_DISABLED` | `user-disabled` |
 | `UUID_LENGTH` | `uuid-length` |
 | `WATCHDOG` | `watchdog` |
+
+## Message Center repair identifiers
+
+[P] `message_center_issue_id(entry_uuid, *, namespace="")` returns a stable
+opaque suffix with an optional literal `namespace:` prefix. It masks the
+UUID hardware slot before hashing (system.md §Message Center). Use a
+non-personal namespace per installation. Retire existing ids of the form
+`namespace:entryUuid` (or bare `entryUuid`) and regenerate active repairs
+from their entries. The old suffix could expose a device serial.
 
 ## Serialisation
 
@@ -546,6 +567,10 @@ outside the file — owner ruling 2026-12-06). The module's private secret
 table marks the remaining credentials and device identities: the token
 value, the members of the resolved target and dial records, the serial the
 API-key probe reports, the session key and the visusalt hash.
+[P] `Command.action`, `SecuredRequest.action` and `SecuredRequest.code`
+are omitted from `repr` and carry `[redacted]` in shareable payloads.
+The original fields, ordinary unredacted serialization and outbound
+command text are unchanged.
 
 The whole-document payload (`Structure.raw`, and each control's `details`) is
 **never** serialised: `to_jsonable` refuses it rather than emitting a copy
@@ -699,7 +724,8 @@ the owner" is passed (see `docs/rework/reports/GATE-contract-review.md`).
    `to_jsonable`, or cached beyond the session. A.6/A.7 add it to
    `MiniserverSession` and the schema (additive, MINOR); B.22 consumes it.
 2. **Token permission is 4 (app, weeks)** (D7): the token is persisted via
-   `TokenChanged`, kept across reloads, and killed only on entry removal.
+   `TokenChanged`, kept across reloads, and revoked only for entry removal,
+   unused validation or supersession of this client's own token (auth §4.8).
    A.4 requests it, A.7 refreshes it.
 3. **No `send_raw` in v1.** `Command(uuid, action)` is the only write path;
    the CLI (A.15) and the legacy service shim (C.6) send an arbitrary action

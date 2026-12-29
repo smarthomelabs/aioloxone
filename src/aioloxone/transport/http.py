@@ -50,8 +50,6 @@ from aioloxone.transport.cloud import (
     _normalise_serial,
     apply_redirect_target,
     http_url,
-    parse_url,
-    tls_dial_target,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +71,6 @@ _LOGGER: Final = logging.getLogger(__name__)
 
 _CODE_OK: Final[int] = 200
 _MAX_REDIRECTS: Final[int] = 10  # aiohttp's default limit
-_CREDENTIAL_HEADERS: Final = ("Authorization", "Cookie", "Proxy-Authorization")
 
 #: transport §3.6 rows 1-8: one class per status, the single place this layer
 #: names a class for an HTTP reply [P on D v16 p. 9, 34]. Row 9 (transport
@@ -154,13 +151,13 @@ class ApiKeyInfo:
         return hidden_repr(self, _API_KEY_INFO_REPR_SHOWN)
 
     def check_serial(self, expected_serial: str | None) -> None:
-        """Raise ``url-choice`` on a direct probe identity mismatch (§2.6) [P]."""
+        """Raise ``serial-mismatch`` on a direct probe identity mismatch (§2.6) [P]."""
         if expected_serial is None:
             return
         expected = _normalise_serial(expected_serial)
         if not expected or _normalise_serial(self.serial) != expected:
             message = "the Miniserver does not match the configured serial"
-            raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+            raise LoxoneConnectionError(message, reason=ErrorReason.SERIAL_MISMATCH)
 
 
 def _probe_unparsable() -> LoxoneConnectionError:
@@ -272,21 +269,18 @@ def decide_tls(scheme: str | None, ssl: object, https_status: int | None) -> Tls
 type Sleep = Callable[[float], Awaitable[None]]
 
 
-def _redirect_url(
-    base: str, location: str, *, tls: bool | None, serial: str | None = None, cloud_domain: str | None = None
-) -> str:
+def _redirect_url(base: str, location: str, *, tls: bool | None) -> str:
     """Apply §2.3 and §2.6 to each hop before sending the GET [P]."""
     try:
         url = urljoin(base, location)
         target = urlsplit(url)
         if target.scheme in {"http", "https"} and target.hostname and target.username is None:
             decide_tls(target.scheme, tls, None)
-            parsed = parse_url(url)
-            hop = DialTarget(scheme=parsed.scheme, host=parsed.host, port=parsed.port, cloud_domain=cloud_domain)
-            dial = tls_dial_target(hop, serial)
-            if dial.host == hop.host:
-                return url
-            return target._replace(netloc=f"{dial.host}:{dial.port}").geturl()
+            if apply_redirect_target(base) != apply_redirect_target(url):
+                message = "the bootstrap redirect changes origin"
+                raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+            # Keep the original authority even for equivalent URL spellings.
+            return target._replace(netloc=urlsplit(base).netloc).geturl()
     except ValueError:
         pass
     message = "the bootstrap redirect has no usable HTTP address"
@@ -302,7 +296,7 @@ class HttpApi:
         ssl: The aiohttp ``ssl`` value the caller decided (``False``, ``True`` for
             the session default, or a caller-built context).
         sleep: The back-off sleep.
-        serial: Configured identity for TLS redirects to IP addresses (§2.6) [P].
+        serial: Retained for compatibility. Redirects cannot change the target (§2.5) [P].
         tries: Total tries per GET (``HTTP_CONNECT_TRIES``).
         timeout: Per-request timeout (``HTTP_REQUEST_TIMEOUT``).
         base_delay: Exponential base of the retry delay (``HTTP_RETRY_BASE_DELAY``).
@@ -321,10 +315,10 @@ class HttpApi:
         base_delay: float = tuning.HTTP_RETRY_BASE_DELAY,
     ) -> None:
         """Hold the session and the budget; nothing is sent here."""
+        del serial  # Kept for callers of the public constructor (§2.5).
         self._session = session
         self.target = target
         self._ssl = ssl
-        self._serial = serial
         self._redirect_tls: bool | None = None
         if target.tls:
             self._redirect_tls = True
@@ -340,8 +334,7 @@ class HttpApi:
         url = http_url(self.target, path)
         timeout = aiohttp.ClientTimeout(total=self._timeout)
         tls = self._redirect_tls
-        # One §3.3 budget across all hops. Even automatic discovery must
-        # check the certificate name before following a TLS redirect [P].
+        # One §3.3 budget across all same-origin hops [P].
         async with asyncio.timeout(self._timeout):
             for _ in range(_MAX_REDIRECTS):
                 async with self._session.get(url, ssl=self._ssl, timeout=timeout, allow_redirects=False) as response:
@@ -349,16 +342,7 @@ class HttpApi:
                     if response.status not in REDIRECT_STATUSES or not location:
                         return response.status, await response.text(errors="replace"), str(response.url)
                     base = str(response.url)
-                    url = _redirect_url(
-                        base, location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain
-                    )
-                    # A fresh GET reapplies session defaults. Never mutate the caller's headers (§2.5) [P].
-                    has_credentials = self._session.auth is not None or any(
-                        name in self._session.headers for name in _CREDENTIAL_HEADERS
-                    )
-                    if has_credentials and apply_redirect_target(base) != apply_redirect_target(url):
-                        message = "cannot follow a bootstrap redirect with session credentials across origins"
-                        raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+                    url = _redirect_url(base, location, tls=tls)
         message = "too many bootstrap redirects"
         raise aiohttp.ClientError(message)
 

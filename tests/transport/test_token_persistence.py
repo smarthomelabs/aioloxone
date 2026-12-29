@@ -15,9 +15,11 @@ import aiohttp
 import pytest
 
 from aioloxone.contract import ConnectionState, TokenChanged
+from aioloxone.errors import LoxoneTokenError
 from aioloxone.testing import FakeMiniserver, Fault, LlCode401
+from aioloxone.transport import MiniserverClient
 
-from .conftest import FACTOR, ManualClock, eventually, finish, make_client, start_live
+from .conftest import FACTOR, USER, ManualClock, eventually, finish, make_client, start_live
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
@@ -125,3 +127,36 @@ async def test_the_constructor_token_is_adopted_once(
     assert "jdev/sys/killtoken" not in [sent.route for sent in fake.sent]  # dropped, never killed
     assert _tokens(live.events)[-1].token == live.client.token
     await finish(live)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_token_only_revocation_uses_only_the_stored_login(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], *, refused: bool
+) -> None:
+    """[P] Validate the fake's revocation state and the complete route history (§8.2)."""
+    original = make_client(fake, http)
+    clients.append(original)
+    await original.connect()
+    stored = original.token
+    assert stored is not None
+    await original.close()
+    mark = len(fake.sent)
+    if refused:
+        fake.inject(Fault.LL_CODE_477, route="authwithtoken")
+    cleanup = MiniserverClient.token_only(http, fake.url, user=USER, token=stored, expected_serial=fake.config.serial)
+    clients.append(cleanup)
+    if refused:
+        with pytest.raises(LoxoneTokenError) as caught:
+            await cleanup.connect()
+        assert caught.value.reason == "token-invalid"
+        assert cleanup.token is None
+    else:
+        await cleanup.connect()
+        await cleanup.kill_token()
+    await cleanup.close()
+    routes = [sent.route for sent in fake.sent[mark:]]
+    assert "authwithtoken" in routes
+    assert "jdev/sys/getkey2" not in routes
+    assert "jdev/sys/getjwt" not in routes
+    assert ("jdev/sys/killtoken" in routes) is not refused
+    assert (stored.token in fake.revoked_tokens) is not refused

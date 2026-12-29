@@ -169,39 +169,23 @@ adopted `DataCenter` of §2.6 — never from a caller's free text — so the
 rebuilt host and the certificate always name the same data center [D v16
 p. 13 + P]. Cases: `dyndns-*`.
 
-2.5 **Cloud redirect keeps the session's view of the device.** [P] Check
-every redirect of the API-key probe and public-key GET before following it.
-A GET that starts with HTTPS must stay on HTTPS, and `ssl=False` cannot
-redirect to HTTPS. A conflict raises `url-choice`. Automatic HTTP discovery
-can change scheme. Apply §2.6 before each secure hop, including the first one.
-If the session sets `auth=` or a default `Authorization`, `Cookie` or
-`Proxy-Authorization` header, refuse a change of origin (scheme, host or
-effective port) with `url-choice` before the next GET. Compare the target
-after any TLS hostname rebuild.
-Leave the session defaults intact. Same-origin redirects remain allowed.
-When the API-key probe is served through a Loxone cloud address, the served URL
-redirects to the device's own address, and the redirect can change
-scheme, host and port together. Rule: after following redirects, the
-transport adopts the **final URL's** scheme/host/port as the session
-base (path `/jdev/cfg/apiKey` stripped); the websocket is then dialled
-in the scheme that matches the adopted HTTPS-ness [I — ported open
-question **F#11**: the historical failure was dialling `wss://` against
-a plain endpoint after a redirect — externally reported, no capture in
-this repository; the rule here is the fix, and until F#11 runs the
-adoption is marked unverified]. The
-adoption is one helper (`apply_redirect_target`) [P]. Loxone's own
-client applies the same shape: it dials the cloud entry point over
-plain HTTP, follows the redirect, and switches to `wss` only when the
-probe reports TLS available [X, `modules/WebSocket.js`, `_resolveHost`].
+2.5 **Redirects.** [P] The API-key probe and public-key GET disable
+automatic redirects and check every hop before sending another GET.
+Only the same scheme, host and effective port are allowed, even when
+the shared session has no default credentials. Preserve the original
+authority and refuse a change with `url-choice`. This includes the probe
+of an already resolved device. Automatic TLS selection after a direct
+probe (§2.3) remains a separate decision. Signed reads and their key
+requests follow no redirects. Only §2.6 cloud resolution may select
+another origin. This supersedes cross-origin probe adoption under F#11.
 
 2.6 Remote resolution. When the address is a Loxone cloud address, the
 websocket must be dialled at a resolved target **before** connecting
-[D R4 §2.3]. [P] aiohttp can follow redirects during the handshake.
-Before key exchange, require TLS on the open socket for `wss` and plain
-transport for `ws`. Close a mismatched socket and raise `url-choice`
-without waiting for the peer to acknowledge the close frame.
-This checks only the final transport. It cannot detect a `wss` to `wss`
-redirect or an intermediate change of scheme. Resolution order, each
+[D R4 §2.3]. [P] Disable automatic redirects on the upgrade request.
+Any handshake redirect raises `url-choice` before another request.
+Independently verify the negotiated TLS mode before key exchange.
+Close a mismatched socket without waiting for a close acknowledgement.
+Resolution order, each
 step a pure URL decision plus one HTTP GET through the injected session
 [P]:
 
@@ -211,7 +195,10 @@ step a pure URL decision plus one HTTP GET through the injected session
    object whose `url` member is the same target [D R4 §2.3]. The
    service speaks TLS only — every documented Remote Connect request
    and every documented target is `https` [D v16 p. 13] — so its
-   resolved target is never a plain dial. Error
+   resolved target is never a plain dial. [P] Accept only absolute HTTPS
+   redirect targets without user information. Never follow a service
+   redirect automatically. After an HTTPS lookup, both the fallback
+   resolver and the device connection must use HTTPS. Error
    statuses 400/404/500/504 map to the connection error with the code
    in the message [P — the map of §3.6; the contract's error table
    names the class, not these service statuses].
@@ -254,22 +241,22 @@ step a pure URL decision plus one HTTP GET through the injected session
 
 **A TLS target is never dialled at an IP.** Whatever produced the
 address — direct configuration, CloudDNS `IP`/`IPHTTPS`, a Remote Connect `url` or 307
-`Location`, or the §2.5 adopted redirect — a TLS dial whose host is a
+`Location` — a TLS dial whose host is a
 bare IP is rebuilt as `dyndns_hostname(ip, serial, cloud_domain):port`
 (§2.4), `cloud_domain` the adopted `DataCenter` of the bullet above or
 the default when none was adopted, because "certificates cannot be
 created for IP-Addresses" [D v16 p. 10–11 + P — p. 11 step 2 and p. 13
 step 4a build exactly this hostname, `.cn` included, from the resolved IP
-and port; applying the rebuild to the §2.5 adopted-redirect IP is this
-library's [P] on that [D] fact; p. 11 says the same host works locally
+and port. Page 11 says the same host works locally
 with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
 p. 10: plain HTTP/WSS-vs-WS needs no hostname].
 
-**Rebuild placement, normative** [P — WP-G.12 T-7]: the adoption helper
-`apply_redirect_target` (§2.5) adopts the final URL's scheme/host/port
-**verbatim — it never rebuilds**; the rebuild is one later step,
+**Rebuild placement, normative** [P — WP-G.12 T-7]. The helper
+`apply_redirect_target` (§2.5) extracts the scheme, host and port for
+origin checks. The rebuild is a separate step,
 `tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied
-before the first TLS probe, each TLS redirect, and the final dial.
+before the first TLS probe and the final dial. Same-origin redirects
+retain that authority.
 It is the single place that reads a
 serial for dialling: a host that is already a hostname passes through
 unchanged [P]; a bare-IP host under a TLS scheme is rebuilt with §2.4's
@@ -289,8 +276,10 @@ plain connections. Remove colons and lowercase ASCII letters on both sides.
 Reject an empty identity. Apply the same rule to the configured serial
 before validating the single DNS label in §2.4. Keep `ApiKeyInfo.serial`
 verbatim. The spelling returned by `apiKey` is unverified (LC-SECFIX-L1-1).
-A mismatch raises `url-choice` before key retrieval without echoing either
-value. Matching an HTTP reply does not authenticate that transport.
+A mismatch raises `serial-mismatch` before key retrieval without echoing either
+value. [P] On every pass this closes the session and emits `CLOSED` with that
+reason. It bypasses §7.2 retries and never requests new credentials. Matching an HTTP
+reply does not authenticate that transport.
 Cases in `vectors/transport.json` include
 `remote-*`, `tls-target-*` and `direct-*`. A `plain_probe` input checks
 the dial after automatic discovery using the supplied target's configured
@@ -332,10 +321,10 @@ Fields, and the behaviour when one is absent [R + O + P]:
 | `local` | boolean | unknown locality; access-restriction behaviour is not inferred [D v16 p. 8 step 1c — since 12.1] |
 | `isInTrust` | boolean | unknown trust state; no rule keys on it [R — present in the RE note's capture of the sibling `jdev/cfg/api` shape + P] |
 
-`local` false means the request arrived through a cloud relay — §2.5
-then applies [D v16 p. 8 step 1c — since 12.1; the adoption itself is
-[I] until F#11 runs]. The firmware version is read from this probe, never
-from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
+`local` false means the request arrived through a cloud relay
+[D v16 p. 8 step 1c — since 12.1]. The same origin checks apply
+regardless of `local` [P, §2.5]. The firmware version is read from this
+probe, never from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
 typed probe result is public: serial, version, https status, local,
 trust [P — the integration's config flow consumes it]. Cases:
 `vectors/transport.json` (`probe-*`).
@@ -607,7 +596,7 @@ and no lane invents a subclass to dodge it [P].
 | 10 | HTML 404 page (unknown route, §6.5 of the protocol spec) | `LoxoneUnsupportedError` (carries `reason`) | the route does not exist on this firmware [O R4 §2.1]; a pre-socket refusal class, third name in the note above |
 | 11 | firmware below the floor (`auth.md` §4.9), read from the probe | `LoxoneUnsupportedError` (carries the firmware string) | report `firmware-below-floor` after the direct identity check and before planning the dial, including automatic TLS upgrades [P] |
 | 12 | `POST` | (never sent) | firmware answers `501` [O R4 §2.1]; this library never POSTs [P] |
-| 13 | configuration refusals — `url-scheme`, `url-host` (§2.1), `url-choice` (§2.3, §2.5, §2.6, including a serial mismatch, invalid DNS label, conflicting direct and remote options or a websocket TLS mismatch), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
+| 13 | configuration refusals — `url-scheme`, `url-host` (§2.1), `url-choice` (§2.3, §2.5, §2.6, including an invalid DNS label, conflicting direct and remote options or a websocket TLS mismatch), `serial-mismatch` (§2.6), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
 
 Cases: `vectors/transport.json` (`http-*`, `remote-*`, `probe-*`,
 `tls-target-*`). The LL-close side of the map is §7.4; the same
@@ -1057,13 +1046,17 @@ error]. The supervisor is **started by `start_updates()`** (§3.7), and
 `enablebinstatusupdate` without the caller being involved [P —
 CG-G10-1's interim rule 2/6].
 
-7.2 Retryable vs fatal, and "propagate" means exactly one thing.
+7.2 Retryable vs fatal. [P] A direct identity mismatch (§2.6) ends the
+session before retry classification. `run()` propagates the refusal.
+[P] A library defect after the first `CONNECTED`, including on that first
+pass, closes the session without retry. Emit one `ConnectionChanged(CLOSED)`
+and propagate the original exception to `run()`.
 Retryable: network/timeout errors, protocol framing errors, the close
 codes and codes listed in the table below, **any server-sent close code
 not in that table** (the unknown-code row), and a server-initiated clean
 close. "Propagate" is reserved for **exceptions raised by this library's
 own code** — a programming error surfacing from the dispatch path — plus
-the fatal close codes 4003 and 4006, the user-disabled answers that
+serial mismatches, token-only refusals, the fatal close codes 4003 and 4006, the user-disabled answers that
 reach the supervisor from the machine (LL `423`, auth §4.7/§8.2 — the
 same class and event as close 4006, auth §8.4), and a credentials
 rejection during password login **that §7.5's escalation predicate has
@@ -1164,6 +1157,7 @@ mirrors.
 | close **4003** (blocked) — **fatal, never retried**; retrying extends the lockout [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-blocked` | `LoxoneUserBlockedError` | `info` |
 | close **4006** (user disabled) — **fatal, never retried** [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
 | LL **423** on a token command (requesting **user** disabled — the same user fact as close 4006, one meaning per carrier, auth §4.7/§8.2, T-31) | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| token-only refusal [P, auth §4.7] | false | true | null | false | false | `auth_required` | `token-invalid` | `LoxoneTokenError` | `info` |
 | close **4004** / **4005** (a user changed / the connected user changed) — reconnect promptly: the outage is over, so the next schedule is computed from attempt 0; the next pass runs the stored-token path (§4.7 branch decides any login) [D + P] | true | false | 0 | **true** | false | null | null | null | `info` |
 | close **4007** (firmware update) — back off with a 60 s floor; **do not** reauthenticate beyond the normal pass [D + P] | true | false | 60 | false | false | `connection_changed` | `firmware-update` | null | `info` |
 | close **4008** / LL **901** (no event slot / connection limit) — back off and keep trying; `SlotsExhausted` **once per outage** (informational; the consumer raises its repair) [D + P] | true | false | 0 | false | false | `slots_exhausted` | null | null | `info` |
@@ -1349,8 +1343,12 @@ TokenData)`, and persisting it is the caller's act [P — contract
 §"Events", owner decision D7]. `TokenData` carries no password field
 (auth §9.2).
 
-8.2 `close()` sends no `killtoken`; only an explicit kill call — the
-caller's entry-removal path — does (auth §4.8 [P + D7]). A kill is
+8.2 [P] `MiniserverClient.token_only(session, host, *, user, token, ssl=None,
+expected_serial=None, remote_serial=None, client_uuid=None)` uses the ordinary
+constructor with `password=None`. A dead token raises `LoxoneTokenError`
+immediately from `connect()` or terminates supervision per §7.4.
+`close()` sends no `killtoken`. Only explicit revocation for entry removal,
+unused validation or a superseded token does (auth §4.8 [P + D7]). A kill is
 best-effort: any reply code completes it locally, a transport failure
 is logged at most once (auth §4.8). **One serialisation boundary**
 [P — review M7, P.7b items 2-3]: every input of the auth machine runs
@@ -1376,7 +1374,7 @@ no acknowledgement, P.7c item 2); `False` when nothing was sent (no
 authenticated pass, no token — a second kill included), or the kill was
 refused, timed out or met a dead socket; the server-side entry then
 ages out on its own (auth §4.8). The session stays supervised after a
-kill; keeping a later supervised pass from acquiring a new token is not
+kill with a configured password. Keeping a later supervised pass from acquiring a new token is not
 part of this call — the caller closes the session [P].
 
 8.3 A refresh that failed for connection reasons keeps the stored token
@@ -1390,7 +1388,7 @@ token path normally [P].
 store's exception **type** only — §3.4, review L-M5); each structure-file
 download's byte count (DEBUG, the number only, never content — §6.5,
 **LC-P.7-1**); bootstrap step failures
-(once per pass, DEBUG detail / INFO summary), each adopted redirect or
+(once per pass, DEBUG detail / INFO summary), each allowed redirect or
 resolved target (host only, no credentials), decoder diagnostics
 returned per protocol §5.6/§3.2/§2.5 (every value, once each per
 occurrence), close-code decisions (one INFO line per outage at its
@@ -1449,8 +1447,8 @@ source or pinned by a test (WP-R §5.3):
 * the TLS decision inputs (§2.3) — one function, both callers (client
   construction and the config-flow probe) read it;
 * the TLS dial rebuild (§2.6) — one step, `tls_dial_target`, the only
-  reader of the serial for dialling; `apply_redirect_target` adopts
-  verbatim and never rebuilds;
+  reader of the serial for dialling. `apply_redirect_target` only
+  extracts the origin;
 * the §7.4 row schema — the nine columns are stated once, and the
   `close-*`/`code-*` vectors use them verbatim with exact matching
   (§7.4): a vector that gains or loses a key fails the completeness
@@ -1458,10 +1456,10 @@ source or pinned by a test (WP-R §5.3):
 * the **event reason words** — the closed set this layer may put on an
   event or an error is the `reason` column of §7.4 (`user-blocked`,
   `user-disabled`, `firmware-update`, `invalid-credentials`,
-  `unknown-close-code`), the Remote words of §2.6 (`remote-status-<n>`,
+  `token-invalid`, `unknown-close-code`), the Remote words of §2.6 (`remote-status-<n>`,
   `remote-port-closed`, `tls-target-no-serial`) and the configuration
   sub-words of §3.6 row 13 (`url-scheme`, `url-host`, `url-choice`,
-  `probe-reply-unparsable`, plus `oversize-body` of §5.7); no other site
+  `serial-mismatch`, `probe-reply-unparsable`, plus `oversize-body` of §5.7); no other site
   coins a reason word, and a consumer that matches on a word outside this
   list is matching on nothing [P — T-75: the words had no source list];
 * the resolved target (§5.7 `session.target`, CG-G10-13) — the only
@@ -1492,7 +1490,7 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-1**,
+  tagged with its id (**F#10**, **LC-A.2-1**, **LC-A.5-1**,
   **LC-A.5-2**, **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**,
   **LC-R.2d-1**, **LC-R.2d-2**, **LC-P.7-1**); none of them hardens
   into the public API beyond its named helper or flip point [P — CG-6].

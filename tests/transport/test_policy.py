@@ -211,7 +211,14 @@ def test_a_row_refuses_an_inconsistent_schema() -> None:
 
 def test_reason_words_are_the_closed_list() -> None:
     """Transport §10: the reason column is part of the closed word list."""
-    allowed = {"user-blocked", "user-disabled", "firmware-update", "invalid-credentials", "unknown-close-code"}
+    allowed = {
+        "user-blocked",
+        "user-disabled",
+        "firmware-update",
+        "invalid-credentials",
+        "token-invalid",
+        "unknown-close-code",
+    }
     assert {row.reason for row in POLICY_ROWS if row.reason is not None} == allowed
 
 

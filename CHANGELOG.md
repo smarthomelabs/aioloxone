@@ -16,6 +16,23 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Security
 
+- Printing `Command` or `SecuredRequest` no longer reveals action text.
+  `redacted_payload()` marks it as `[redacted]` and also masks the secured
+  code. The action sent to the device is unchanged.
+- **Breaking.** `message_center_issue_id()` now masks the hardware block in
+  dashed and dashless UUIDs before hashing the entry. Repair ids no longer
+  expose the serial in listings and diagnostics. Retire ids ending in the
+  raw entry UUID and recreate active repairs. Keep a separate namespace per
+  installation.
+- Use `MiniserverClient.token_only()` to connect with a stored token and
+  no password fallback. If the token is invalid or the authentication
+  machine forgets it during key exchange, login fails with `LoxoneTokenError`.
+  You can call `kill_token()` before closing to request revocation of
+  your own superseded or unused validation token.
+- **Breaking.** A direct probe that fails `expected_serial` now raises
+  `LoxoneConnectionError` with `ErrorReason.SERIAL_MISMATCH` instead of
+  `URL_CHOICE`. The session closes before login, including on reconnect,
+  and reports the same reason to connection subscribers.
 - The DEBUG log no longer shows your account name, the client identity or the
   text of a command. A sent command is logged as its route, its command word
   and the control uuid, with `***` for every other argument. The one action that
@@ -49,24 +66,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   anything else there is `[redacted]`. The documented error values still show.
 
 - **Breaking.** Direct TLS connections to an IP now require a trusted
-  `expected_serial`, including automatic upgrades and redirects. A serial
+  `expected_serial`, including automatic upgrades. A serial
   from an HTTP reply could previously determine the certificate name.
   Without a configured identity the connection stops with
   `tls-target-no-serial` (NEW-3).
 - **Breaking.** A session with a TLS context and a scheme-less address
   now starts the first probe over HTTPS on port 443. For a different TLS
   port, use an explicit HTTPS URL (SL-3).
-- Bootstrap redirects can no longer switch an HTTPS probe or public-key
-  request to HTTP. Redirects that conflict with an explicit TLS context
-  or `ssl=False` fail with `url-choice` before the next request (SL-3).
-- Bootstrap redirects to another origin now stop with `url-choice` when
-  the shared session sets `auth=` or a default `Authorization`, `Cookie` or
-  `Proxy-Authorization` header. To follow these redirects, use a session
-  without those defaults so the second server cannot receive them.
-- If a websocket redirect changes the final TLS mode, the client now
-  closes the socket before login and raises `url-choice` without waiting
-  for a close reply. Redirects that end in the original mode remain
-  undetected (SL-3).
+- **Breaking.** Probe and public-key redirects now require the same
+  scheme, host and port at every hop. Websocket upgrades refuse all
+  redirects. Both checks stop with `url-choice` before contacting the
+  redirect target. Use `remote_serial` for cloud resolution. An HTTPS
+  cloud lookup can no longer select a plain connection (SI-18, SL-3).
 - When using `remote_serial`, omit `ssl` or pass a TLS context. The client
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests
@@ -74,6 +85,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- A library error after the first `CONNECTED` now tells subscribers the
+  session is `CLOSED`. Previously a stopped session could still appear
+  connected and show stale values as live.
 - When a probe offers an automatic TLS upgrade on unsupported firmware,
   the session reports `firmware-below-floor` before asking for a serial.
   A configured identity mismatch still takes precedence.
@@ -83,9 +97,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - Pass `expected_serial=` from trusted configuration to `MiniserverClient`
   and `probe()` for direct connections by IP. `ApiKeyInfo.check_serial()` and
   the TLS hostname builder ignore colons and ASCII case. A mismatch raises
-  `LoxoneConnectionError` with reason `url-choice` before login. For
+  `LoxoneConnectionError` with reason `serial-mismatch` before login. For
   Remote Connect use only `remote_serial=`. An unusable serial DNS label
-  or combining the two serial options also raises `url-choice`.
+  or combining the two serial options raises `url-choice`.
 - **Breaking.** In the CLI, `--tls --host <ip>` now stops with
   `tls-target-no-serial`, even with `--no-verify`. Automatic TLS upgrades
   at an IP also require a serial. The CLI has no serial option. Set

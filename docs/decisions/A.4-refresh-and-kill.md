@@ -7,6 +7,11 @@
   (`TOKEN_PERMISSION`, `MAX_REFRESH_DELAY`, `TOKEN_REFRESH_MAX_FAILURES`,
   `TOKEN_REUSE_MIN_SECONDS`), `docs/protocol/auth.md`.
 
+**D7 amendment (2026-12-29)** [P]. For points 5 and 6 below, see
+[auth §§4.7–4.8](../spec/auth.md). Explicit best-effort revocation also
+covers this client's unused validation and superseded tokens. Token-only
+sessions fail on a dead token without attempting a password login.
+
 ## Context
 
 A Loxone token is a long-lived credential (permission 2: hours,

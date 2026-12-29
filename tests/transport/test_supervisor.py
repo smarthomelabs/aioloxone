@@ -822,3 +822,44 @@ async def test_close_during_the_first_pass_window_ends_run(
     assert live.task is not None
     await asyncio.wait_for(live.task, 1)  # run() returns; nothing raised
     assert live.seen == [("flip", ConnectionState.CLOSED.value, None, None)]
+
+
+async def test_first_connected_pass_defect_closes_once_before_run_raises(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] A defect after the first CONNECTED terminates delivery visibly (§7.2)."""
+    live = await start_live(fake, http, clients)
+    changes: list[ConnectionChanged] = []
+    live.client.subscribe_connection(changes.append)
+
+    async def broken(_: object) -> None:
+        message = "first pass defect"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(live.client, "_handle_message", broken)
+    fake.push(SWITCH_STATE_UUID, 1.0)
+    assert live.task is not None
+    with pytest.raises(RuntimeError, match="first pass defect"):
+        await asyncio.wait_for(live.task, 5)
+    assert live.client.state is ConnectionState.CLOSED
+    assert changes == [ConnectionChanged(state=ConnectionState.CLOSED)]
+    assert live.client.stats.reconnects == 0
+    await live.client.close()
+    assert len(changes) == 1
+
+
+async def test_serial_swap_on_reconnect_sends_only_a_probe(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """[P] A previously authenticated session must stop at a changed identity (§2.6)."""
+    live = await start_live(fake, http, clients, expected_serial=fake.config.serial)
+    await live.end_pass_with(Fault.CLOSE_1011)
+    mark = live.mark()
+    fake.config.serial = "other"
+    await live.back_off(FACTOR)
+    assert live.task is not None
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await asyncio.wait_for(live.task, 5)
+    assert caught.value.reason == "serial-mismatch"
+    assert live.seen == [("flip", RECONNECTING, None, 1011), ("flip", "closed", "serial-mismatch", None)]
+    assert [sent.route for sent in fake.sent[mark:]] == ["jdev/cfg/apiKey"]

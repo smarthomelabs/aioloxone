@@ -178,6 +178,8 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
 #: the session key and the visusalt hash; and the serial the API-key probe
 #: reports.
 _SECRET_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+    "command": frozenset({"action"}),
+    "secured_request": frozenset({"action", "code"}),
     "token_data": frozenset({"token"}),
     "target": frozenset({"cloud_domain", "host", "port", "serial"}),
     "dial_target": frozenset({"cloud_domain", "host", "port"}),
@@ -341,6 +343,7 @@ _ALLOWED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "dial_target": frozenset({"scheme"}),
     "nfc_access_event": frozenset({"output", "ts", "type"}),
     "salt": frozenset({"created", "uses"}),
+    "secured_request": frozenset({"uuid", "created"}),
     "session_key": frozenset(),
 }
 
