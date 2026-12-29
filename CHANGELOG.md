@@ -6,6 +6,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 (`A.4`) point at `docs/rework/prompts/`, and `F#<n>` / `LC-…` ids at
 `LIVE-CHECKS.md`.
 
+## Unreleased
+
+### Added
+
+- Contributors can run `uv run --frozen python scripts/bench/run_bench.py`
+  offline to measure table decoding, structure parsing and subscriber delivery
+  with synthetic data.
+
 ## 0.3.0 - 2026-12-28
 
 ### Added
