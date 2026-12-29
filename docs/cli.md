@@ -80,7 +80,7 @@ check `LC-A.15-1` (formerly F#20). The library API is
 ```bash
 export LOXONE_PASSWORD=…   # never committed, never on the command line
 aioloxone record --host <miniserver> --port <port> --username <user> \
-    --duration 600 --out tests/corpus/<entry-name>
+    --duration 600 --out <outside-repository>/<entry-name>
 ```
 
 The recorder connects read-only, keeps the event stream from
@@ -121,7 +121,7 @@ not recorded; their counts go into `meta.json`'s notes. The anonymiser seed
 is drawn at random unless `AIOLOXONE_RECORD_SEED` sets it (keep it secret:
 it keys every pseudonym).
 
-The anonymiser is a best-effort local tool: review the entry with
-[`scripts/record-checklist.md`](../scripts/record-checklist.md) before you
-share it, and never commit it — the corpus of this repository is synthetic
-only (owner decision 2026-12-06).
+The anonymiser is a best-effort local tool: keep the entry outside any clone,
+review it with [`scripts/record-checklist.md`](../scripts/record-checklist.md)
+before voluntary sharing, and never commit a hardware recording — the corpus
+of this repository is synthetic only (owner decision 2026-12-06).

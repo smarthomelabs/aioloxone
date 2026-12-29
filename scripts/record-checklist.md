@@ -174,11 +174,11 @@ and anything the schema does not describe is gone; read what is *left*:
       exactly `keepalive` or `jdev/sps/enablebinstatusupdate`.
 - [ ] No `"kind": "text"` line from the Miniserver (`"dir": "in"`), and no
       binary frame whose header names identifier 0 (a text reply).
-- [ ] **Decode the text tables and read every kept value.** From the
-      repository root, with the entry at `tests/corpus/<entry>`:
+- [ ] **Decode the text tables and read every kept value.** With the entry
+      outside any clone, at `<outside-repository>/<entry>`:
 
       ```bash
-      uv run python - tests/corpus/<entry> <<'PY'
+      uv run python - <outside-repository>/<entry> <<'PY'
       import sys
       from aioloxone.testing import load_corpus, to_expected
       for event in to_expected(load_corpus(sys.argv[1])):

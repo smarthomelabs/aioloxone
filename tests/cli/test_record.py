@@ -81,6 +81,7 @@ async def test_a_recording_is_a_valid_recorded_corpus_entry(house_fake: FakeMini
     assert any(line["kind"] == "binary" for line in lines)
     assert "wrote" in printed
     assert "record-checklist" in printed
+    assert "never commit a hardware recording" in printed
 
 
 async def test_cg3_no_personal_field_reaches_any_written_file(house_fake: FakeMiniserver, tmp_path: Path) -> None:

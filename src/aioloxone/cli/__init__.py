@@ -460,7 +460,10 @@ async def _record(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     print(f"dropped: {', '.join(f'{k}={v}' for k, v in sorted(entry.dropped.items())) or 'nothing'}", file=out)
     for path in written:
         print(f"wrote {path}", file=out)
-    print("next: review the entry with scripts/record-checklist.md before committing it", file=out)
+    print(
+        "next: review the entry with scripts/record-checklist.md before sharing it; never commit a hardware recording",
+        file=out,
+    )
     return 0
 
 

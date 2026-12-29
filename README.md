@@ -62,7 +62,8 @@ in pytest-asyncio's default *strict* mode as well as in `auto`.
 `aioloxone` console script): `raw`, `pretty`, `web`, `info`, `discover` and
 `record`. No subcommand sends a control command; the password comes from
 `LOXONE_PASSWORD` or a prompt, never from the command line. `record` writes
-an anonymised, always-redacted corpus entry. See [`docs/cli.md`](docs/cli.md).
+an anonymised, redacted corpus entry. Keep the entry local, review it before
+voluntary sharing, and never commit a hardware recording. See [`docs/cli.md`](docs/cli.md).
 
 ```bash
 export LOXONE_PASSWORD=…
