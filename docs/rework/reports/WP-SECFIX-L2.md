@@ -165,3 +165,64 @@ provenance gate: findings above are expected until WP-R R.3 is merged.
 provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
 exit 0
 ```
+
+## Round 2
+
+Fixes for the review `WP-SECFIX-L2-r1`, on top of `0f3eadd`. Where this section and the text above differ,
+this section holds: learn-result members, daytimer and weather records, and the SR-7.1 sentence changed.
+No name, signature or exception type changed. No protected path was needed.
+
+"Fails without it" was run each time, against the source as it was before that fix.
+
+| Item | Commit | Change | Fails without it |
+|---|---|---|---|
+| 1 | `0b74462` | A decoder depth failure marks the learn result whole (SR-7.2). `_apply_structure` builds states and controls first, then installs all three together. | `tests/transport/test_session_failures.py::test_a_learn_result_nested_too_deep_neither_shows_nor_stops_the_reload`, `::test_a_structure_that_cannot_be_applied_changes_nothing` |
+| 2 | `0439f1e` | A pass holds its tables until its structure is validated, releases them after `StructureChanged`, and discards them when it fails. | `tests/transport/test_structure_change.py::test_a_table_before_the_structure_check_waits_for_the_structure`, `::test_a_table_held_by_a_failed_pass_is_discarded` |
+| 3 | `3011616` | `userUuid`/`deviceUuid` show a complete recognised id (SR-4.3) or the integer `0`; unknown members are dropped with their key. | `tests/structure/test_index.py::test_a_learn_result_member_the_document_does_not_name_is_dropped`, `::test_a_learn_result_uuid_member_shows_a_complete_uuid_or_zero_only` (24 of 30 cases; the other 6 are the valid and zero values) |
+| 4 | `dad05c1` | Daytimer and weather records of a credential uuid are dropped; the rest of the table is delivered. | `tests/transport/test_session_edges.py::test_a_daytimer_or_weather_record_of_a_credential_is_dropped` |
+| 5 | `ca50585` | A log line prints a uuid only in an exact grouping, and not when the `ios` hash slot holds a uuid. Reply routing is unchanged. | `tests/protocol/test_commands.py::test_command_for_log_masks_what_it_does_not_know` (4 new cases), `tests/transport/test_session_edges.py::test_reply_helpers` |
+| 7 | `42804b6` | `FakeClient.push_text` stores and delivers text again. | `tests/testing/test_fake_client.py::test_push_text_always_delivers_text` (the two float cases) |
+| 8 | `4a4bf29` | `CHANGELOG.md` and `docs/protocol/auth.md` name what still shows. | text only |
+| 9 | `0b74462` | The offline test client uses a reserved `.invalid` host. | text only |
+
+Spec edits to review:
+
+- `docs/spec/transport.md` §7.7 and `docs/spec/structure.md` SR-7.1 each gained a sentence for items 2 and 3.
+- Vectors SI-22 and SI-29 had `<uuid-user>` and `<uuid-device>` placeholders. Those are no uuids, so the stricter
+  rule marks them. They now hold synthetic uuid-shaped values; the expected result is otherwise the same.
+
+## Follow-up
+
+- Review item 6 (out of scope, a contract question): the action text shows in the `repr` of `Command` and
+  `SecuredRequest`, and in `redacted_payload(Command(...))`. The reviewer found no library log call that prints them.
+- A value already queued for a slow subscriber when a new structure is applied keeps the old classification.
+  Item 2 covers tables that arrive on the new pass, not that queue. Found by reading the code, not tested.
+
+### Gates
+
+Run on `4a4bf29`, before this section was added; output cut to its result lines. The provenance gate is
+report-only and unchanged from round 1: 5 similarity and 18 citation hits. The 5 similarity files are the
+same ones, none changed by this branch.
+
+```text
+$ uv run --frozen ruff check
+All checks passed!
+$ uv run --frozen ruff format --check
+205 files already formatted
+$ uv run --frozen mypy
+Success: no issues found in 204 source files
+$ uv run --frozen pytest -q -p no:cacheprovider
+4987 passed in 470.30s (0:07:50)
+$ uv run --frozen python scripts/check_coverage.py
+ 100.00 %  src/aioloxone/protocol/commands.py  (statements 194, missing 0)
+ 100.00 %  src/aioloxone/structure/index.py  (statements 162, missing 0)
+  98.88 %  src/aioloxone/testing/client.py  (statements 554, missing 2)
+  96.42 %  src/aioloxone/transport/session.py  (statements 1302, missing 28)
+check_coverage: OK - all 67 modules are above 95.00 %.
+$ uv run --frozen prek run --all-files
+all 18 hooks Passed
+$ uv run --frozen --no-sync scripts/provenance/run_gate.sh
+  scan similarity: ran, flagged 5
+  scan citations: ran, flagged 18
+```
+Every command exited 0.
