@@ -1681,6 +1681,11 @@ class MiniserverClient:
         elif isinstance(event, Authenticated):
             # Only the first ``Authenticated`` of a pass advances the bootstrap; a
             # later one (refresh, check) moves no step and is not forwarded (§3.1).
+            # A metadata-only reply has no TokenChanged, so copy the machine's
+            # current record here while preserving this session's client identity [P].
+            machine = self._machine
+            if machine is not None and machine.token is not None:
+                self._token_data = replace(machine.token.to_data(), client_uuid=self._client_uuid)
             self._pass_authenticated = True
         elif isinstance(event, TokenKilled):
             self._token_data = None
