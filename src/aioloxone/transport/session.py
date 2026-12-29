@@ -127,8 +127,10 @@ from aioloxone.transport.cloud import (
     CLOUDDNS_URL,
     REMOTE_CONNECT_URL,
     DialTarget,
+    ParsedUrl,
     parse_url,
     resolve_remote,
+    tls_dial_target,
     ws_url,
 )
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, Sleep, check_firmware_floor, decide_tls
@@ -253,12 +255,22 @@ _PORT_FLOOR: Final[int] = 1
 _PORT_CEILING: Final[int] = 65535
 
 
-async def probe(
+def _probe_target(address: ParsedUrl, ssl: object, expected_serial: str | None, port: int | None = None) -> DialTarget:
+    """Apply the caller's §2.3 choice and §2.6 TLS name before either direct probe [P]."""
+    decision = decide_tls(address.scheme if address.scheme_given else None, ssl, None)
+    if port is None:
+        port = tls_port_for_upgrade(address.port) if decision.tls and not address.scheme_given else address.port
+    target = DialTarget(scheme="https" if decision.tls else "http", host=address.host, port=port)
+    return tls_dial_target(target, expected_serial)
+
+
+async def probe(  # noqa: PLR0913 - caller session, address, three connection options and the retry seam
     session: aiohttp.ClientSession,
     host: str,
     *,
     port: int | None = None,
     ssl: _ssl.SSLContext | bool | None = None,
+    expected_serial: str | None = None,
     sleep: Sleep | None = None,
 ) -> ApiKeyInfo:
     """Read one Miniserver's API-key probe without building a session (transport §2.1-§2.7).
@@ -277,11 +289,8 @@ async def probe(
     guessing a port. The port follows the decided scheme: ``port`` when given,
     else the input's own, else the scheme's default — and a TLS choice on a
     scheme-less input dials the HTTPS default (§2.3's upgrade,
-    :func:`tls_port_for_upgrade`). It resolves that one target and dials it; the
-    session's own pass is a probe-then-upgrade, probing at the parsed scheme and
-    port and only then rebuilding its target through ``plan_dial``, so this call
-    answers for the target it decided and not for that sequence. The JSON
-    downloads stay the caller's: this is the probe, not the session.
+    :func:`tls_port_for_upgrade`). A direct session starts with the same
+    probe and can then upgrade an automatic HTTP choice (§2.3) [P].
 
     Args:
         session: The caller's ``aiohttp.ClientSession`` (§1.2); the library
@@ -291,6 +300,8 @@ async def probe(
             the decided scheme's default.
         ssl: ``False`` for plain, ``None`` for "no choice" (§2.3), or a
             caller-built ``SSLContext`` (built outside the loop).
+        expected_serial: Trusted direct device identity, required for TLS at
+            an IP. The probe must report this exact serial (§2.6) [P].
         sleep: The retry back-off (a test seam, §3.3); the event loop's sleep
             when ``None``.
 
@@ -298,9 +309,9 @@ async def probe(
         The typed probe result (§2.7).
 
     Raises:
-        LoxoneConnectionError: ``url-scheme``/``url-host``/``url-choice`` for a
-            configuration refusal raised before any traffic, or the
-            unreachable case.
+        LoxoneConnectionError: An unreachable device, bad address, conflicting
+            choices or serial mismatch (``url-choice``), or TLS at an IP
+            without a configured serial (``tls-target-no-serial``).
         LoxoneTimeoutError: the device did not answer inside the §3.3 budget.
         LoxoneError: the §3.6 class of an answered non-200 status, and
             ``probe-reply-unparsable`` (§2.7).
@@ -308,18 +319,11 @@ async def probe(
     if port is not None and not _PORT_FLOOR <= port <= _PORT_CEILING:
         message = "the address carries an unusable port"
         raise LoxoneConnectionError(message, reason=ErrorReason.URL_HOST)
-    address = parse_url(host)
-    decision = decide_tls(address.scheme if address.scheme_given else None, ssl, None)
-    if port is not None:
-        dialled = port
-    elif decision.tls and not address.scheme_given:
-        dialled = tls_port_for_upgrade(address.port)
-    else:
-        dialled = address.port
-    target = DialTarget(scheme="https" if decision.tls else "http", host=address.host, port=dialled)
+    target = _probe_target(parse_url(host), ssl, expected_serial, port)
     wait = sleep if sleep is not None else asyncio.sleep
-    api = HttpApi(session, target, ssl=True if ssl is None else ssl, sleep=wait)
+    api = HttpApi(session, target, ssl=True if ssl is None else ssl, sleep=wait, serial=expected_serial)
     info, _final_url = await api.probe_api_key()
+    info.check_serial(expected_serial)
     return info
 
 
@@ -336,6 +340,8 @@ class MiniserverClient:
             chain and appears in no log or ``repr``.
         ssl: ``False`` for plain, ``None`` for "no choice" (the probe decides,
             §2.3), or a caller-built ``SSLContext`` (built outside the loop).
+            A context starts the probe over HTTPS, using port 443 on a
+            scheme-less input even if it includes a plain port [P].
         token: A token persisted from an earlier ``TokenChanged``.
         client_uuid: This installation's persisted client identity; a fresh one
             is drawn when ``None`` (persist it with the token, CG-G10-10).
@@ -343,6 +349,9 @@ class MiniserverClient:
         remote_serial: Dial through Remote Connect / CloudDNS for this serial
             (§2.6) instead of ``host``. Remote Connect requires TLS, so
             ``ssl=False`` is refused with ``url-choice`` before resolution [P].
+        expected_serial: Trusted serial for a direct connection, required for
+            TLS at an IP (§2.6). Every probe must match exactly. A mismatch
+            or combining this with ``remote_serial`` raises ``url-choice`` [P].
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
         rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
         auth_failures: The caller-owned history of the transient-401 window for
@@ -370,6 +379,7 @@ class MiniserverClient:
         client_uuid: str | None = None,
         structure_store: StructureStore | None = None,
         remote_serial: str | None = None,
+        expected_serial: str | None = None,
         clock: Clock | None = None,
         rng: random.Random | None = None,
         auth_failures: AuthFailureLedger | None = None,
@@ -393,6 +403,7 @@ class MiniserverClient:
         self._client_uuid: str = resolved_uuid or commands.new_client_uuid()
         self._structure_store = structure_store
         self._remote_serial = remote_serial
+        self._expected_serial = expected_serial
         self._clock: Clock = clock or SystemClock()
         self._command_timeout = command_timeout
         self._tables_window = initial_tables_window
@@ -1253,40 +1264,45 @@ class MiniserverClient:
 
     async def _http_phase(self) -> None:
         """Probe, decide the dial, fetch the public key (transport §2.3-§2.7, §3.1)."""
-        address = parse_url(self._host) if self._remote_serial is None else None
-        if address is not None:
-            decision = decide_tls(address.scheme if address.scheme_given else None, self._ssl, None)
-            probed = DialTarget(scheme=address.scheme, host=address.host, port=address.port)
+        serial = self._expected_serial
+        if self._remote_serial is None:
+            address = parse_url(self._host)
+            probed = _probe_target(address, self._ssl, serial)
         else:
+            if serial is not None:
+                message = "expected_serial is only for direct connections"
+                raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+            serial = self._remote_serial
             decide_tls("https", self._ssl, None)  # Remote Connect is TLS-only (§2.6) [D v16 p. 13].
             probed = await resolve_remote(
                 self._http,
-                cast("str", self._remote_serial),
+                serial,
                 ssl=self._aiohttp_ssl(),
                 remote_connect_url=self._remote_connect_url,
                 clouddns_url=self._clouddns_url,
             )
             address = parse_url(f"{probed.scheme}://{probed.host}:{probed.port}")
-            decision = decide_tls(probed.scheme, self._ssl, None)
+            decide_tls(probed.scheme, self._ssl, None)
             _LOGGER.debug("the cloud service resolved the dial target")
-        api = HttpApi(self._http, probed, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep, require_tls=decision.tls)
+        api = HttpApi(self._http, probed, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep, serial=serial)
         probe, final_url = await api.probe_api_key()
-        check_firmware_floor(probe)
         plan = plan_dial(
             address=address,
             ssl=self._ssl,
             probed=probed,
             probe=probe,
             final_url=final_url,
-            serial=self._remote_serial,
+            serial=serial,
             resolved=self._remote_serial is not None,
         )
+        check_firmware_floor(probe)
         if plan.warn_expired_certificate:
             _LOGGER.warning("the Miniserver certificate has expired; connecting without TLS")
         dial = plan.target
         if dial != probed:
             _LOGGER.debug("the probe adopted another dial target")
-        key_text = await HttpApi(self._http, dial, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep).get_public_key()
+        key_api = HttpApi(self._http, dial, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep, serial=serial)
+        key_text = await key_api.get_public_key()
         self._artifacts = _PassArtifacts(
             dial=dial,
             probe=probe,

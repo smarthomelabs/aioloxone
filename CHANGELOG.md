@@ -10,6 +10,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Security
 
+- **Breaking.** Direct TLS connections to an IP now require a trusted
+  `expected_serial`, including automatic upgrades and redirects. A serial
+  from an HTTP reply could previously determine the certificate name.
+  Without a configured identity the connection stops with
+  `tls-target-no-serial` (NEW-3).
+- **Breaking.** A session with a TLS context and a scheme-less address
+  now starts the first probe over HTTPS on port 443. For a different TLS
+  port, use an explicit HTTPS URL (SL-3).
 - Bootstrap redirects can no longer switch an HTTPS probe or public-key
   request to HTTP. Redirects that conflict with an explicit TLS context
   or `ssl=False` fail with `url-choice` before the next request (SL-3).
@@ -17,6 +25,15 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests
   and the secure websocket (NEW-1).
+
+### Breaking / migration
+
+- Pass `expected_serial=` from trusted configuration to `MiniserverClient`
+  and `probe()` for direct connections by IP. Each probe checks the exact
+  value with `ApiKeyInfo.check_serial()`. A mismatch raises
+  `LoxoneConnectionError` with reason `url-choice` before login. For
+  Remote Connect use only `remote_serial=`. For the CLI use a hostname
+  covered by the certificate. See the [TLS migration guide](docs/transport.md#migrating-direct-tls-connections).
 
 ## 0.3.0 - 2026-12-28
 

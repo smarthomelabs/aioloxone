@@ -25,6 +25,11 @@ from `--username` or `LOXONE_USERNAME`. Use a read-only Miniserver user.
 | `--tls` / `--no-tls` | force HTTPS/WSS, or plain; default: the Miniserver's probe decides |
 | `--verify` / `--no-verify` | verify the TLS certificate (default), or accept a self-signed one |
 
+[P] For TLS, set `--host` to a hostname covered by the certificate.
+The CLI has no configured serial, so a bare IP raises
+`tls-target-no-serial` when TLS is requested or selected automatically.
+See [migrating direct TLS connections](transport.md#migrating-direct-tls-connections).
+
 Every subcommand that logs in removes its token from the Miniserver
 (`killtoken`) when it ends, on success and on error alike: the CLI never
 stores a token, so a token it left behind would be orphaned.

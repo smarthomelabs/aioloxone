@@ -282,7 +282,7 @@
     },
     {
       "id": "remote-013",
-      "source": "[P transport.md 2.6] TLS dial at a bare IP with no serial known (neither configured nor from the probe) is refused as the configuration-class error, not left to fail as a certificate error",
+      "source": "[P transport.md 2.6] TLS at a bare IP requires a configured serial before the first secure request",
       "given": { "resolve_remote": { "kind": "redirect307", "location": "https://198.51.100.7:443/" } },
       "expect": { "error": "tls-target-no-serial" }
     },
@@ -711,7 +711,10 @@
     {
       "id": "tls-target-001",
       "source": "[D v16 p.10-11 + P transport.md 2.6] the rebuild step: TLS scheme + bare IPv4 host + serial = the dyndns hostname, port kept (the carrier is irrelevant - adopt_redirect's output feeds this step)",
-      "given": { "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "001122334455" } },
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "001122334455" },
+        "plain_probe": { "serial": "001122334455", "https_status": 1 }
+      },
       "expect": { "scheme": "https", "host": "198-51-100-7.001122334455.dyndns.loxonecloud.com", "port": 443 }
     },
     {
@@ -728,8 +731,11 @@
     },
     {
       "id": "tls-target-004",
-      "source": "[P transport.md 2.6] TLS + bare IP + no serial = the configuration error (the single reader of the serial for dialling)",
-      "given": { "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443 } },
+      "source": "[P transport.md 2.6] A serial reported over HTTP cannot authorise TLS at an IP without a configured serial",
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443 },
+        "plain_probe": { "serial": "untrusted", "https_status": 1 }
+      },
       "expect": { "error": "tls-target-no-serial" }
     },
     {
@@ -737,6 +743,21 @@
       "source": "[D v16 p.13 + P transport.md 2.4, 2.6] IPv6 host and an adopted DataCenter compose: dashed address, adopted domain",
       "given": { "tls_dial_target": { "scheme": "https", "host": "2001:db8::1", "port": 443, "serial": "001122334455", "cloud_domain": "loxonecloud.cn" } },
       "expect": { "scheme": "https", "host": "2001-db8--1.001122334455.dyndns.loxonecloud.cn", "port": 443 }
+    },
+    {
+      "id": "direct-001",
+      "source": "[P transport.md 2.6] A direct serial mismatch stops bootstrap even when the caller supplied a hostname",
+      "given": {
+        "host": "device.invalid", "expected_serial": "configured",
+        "plain_probe": { "serial": "different", "https_status": 1 }
+      },
+      "expect": { "error": "url-choice" }
+    },
+    {
+      "id": "direct-002",
+      "source": "[P transport.md 2.3, 2.6] A configured DNS name still supports automatic upgrade without a serial",
+      "given": { "host": "device.invalid", "plain_probe": { "serial": "reported", "https_status": 1 } },
+      "expect": { "scheme": "https", "host": "device.invalid", "port": 443 }
     }
   ]
 }

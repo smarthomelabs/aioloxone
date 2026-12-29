@@ -44,7 +44,7 @@ from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_htm
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
-from aioloxone.transport.cloud import REDIRECT_STATUSES, DialTarget, http_url
+from aioloxone.transport.cloud import REDIRECT_STATUSES, DialTarget, http_url, parse_url, tls_dial_target
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -143,6 +143,12 @@ class ApiKeyInfo:
     def __repr__(self) -> str:
         """Hide the serial: it is personal data (transport §9.2)."""
         return hidden_repr(self, _API_KEY_INFO_REPR_SHOWN)
+
+    def check_serial(self, expected_serial: str | None) -> None:
+        """Raise ``url-choice`` on a direct probe identity mismatch (§2.6) [P]."""
+        if expected_serial is not None and self.serial != expected_serial:
+            message = "the Miniserver does not match the configured serial"
+            raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
 
 
 def _probe_unparsable() -> LoxoneConnectionError:
@@ -254,14 +260,21 @@ def decide_tls(scheme: str | None, ssl: object, https_status: int | None) -> Tls
 type Sleep = Callable[[float], Awaitable[None]]
 
 
-def _redirect_url(base: str, location: str, *, tls: bool) -> str:
-    """Resolve one bootstrap hop and check §2.3 before sending the GET [P]."""
+def _redirect_url(
+    base: str, location: str, *, tls: bool | None, serial: str | None = None, cloud_domain: str | None = None
+) -> str:
+    """Apply §2.3 and §2.6 to each hop before sending the GET [P]."""
     try:
         url = urljoin(base, location)
         target = urlsplit(url)
         if target.scheme in {"http", "https"} and target.hostname and target.username is None:
             decide_tls(target.scheme, tls, None)
-            return url
+            parsed = parse_url(url)
+            hop = DialTarget(scheme=parsed.scheme, host=parsed.host, port=parsed.port, cloud_domain=cloud_domain)
+            dial = tls_dial_target(hop, serial)
+            if dial.host == hop.host:
+                return url
+            return target._replace(netloc=f"{dial.host}:{dial.port}").geturl()
     except ValueError:
         pass
     message = "the bootstrap redirect has no usable HTTP address"
@@ -277,8 +290,7 @@ class HttpApi:
         ssl: The aiohttp ``ssl`` value the caller decided (``False``, ``True`` for
             the session default, or a caller-built context).
         sleep: The back-off sleep.
-        require_tls: Enforce the caller's TLS choice on redirects even when
-            the session probes a scheme-less address over HTTP (§2.3) [P].
+        serial: Configured identity for TLS redirects to IP addresses (§2.6) [P].
         tries: Total tries per GET (``HTTP_CONNECT_TRIES``).
         timeout: Per-request timeout (``HTTP_REQUEST_TIMEOUT``).
         base_delay: Exponential base of the retry delay (``HTTP_RETRY_BASE_DELAY``).
@@ -291,7 +303,7 @@ class HttpApi:
         *,
         ssl: SslArgument,
         sleep: Sleep,
-        require_tls: bool = False,
+        serial: str | None = None,
         tries: int = tuning.HTTP_CONNECT_TRIES,
         timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
         base_delay: float = tuning.HTTP_RETRY_BASE_DELAY,
@@ -300,8 +312,9 @@ class HttpApi:
         self._session = session
         self.target = target
         self._ssl = ssl
+        self._serial = serial
         self._redirect_tls: bool | None = None
-        if target.tls or require_tls:
+        if target.tls:
             self._redirect_tls = True
         elif ssl is False:
             self._redirect_tls = False
@@ -315,17 +328,17 @@ class HttpApi:
         url = http_url(self.target, path)
         timeout = aiohttp.ClientTimeout(total=self._timeout)
         tls = self._redirect_tls
-        # Keep one §3.3 budget across all hops. Only automatic discovery
-        # delegates redirect handling to aiohttp (§2.5) [P].
+        # One §3.3 budget across all hops. Even automatic discovery must
+        # check the certificate name before following a TLS redirect [P].
         async with asyncio.timeout(self._timeout):
             for _ in range(_MAX_REDIRECTS):
-                async with self._session.get(
-                    url, ssl=self._ssl, timeout=timeout, allow_redirects=tls is None
-                ) as response:
+                async with self._session.get(url, ssl=self._ssl, timeout=timeout, allow_redirects=False) as response:
                     location = response.headers.get("Location") or response.headers.get("URI")
-                    if tls is None or response.status not in REDIRECT_STATUSES or not location:
+                    if response.status not in REDIRECT_STATUSES or not location:
                         return response.status, await response.text(errors="replace"), str(response.url)
-                    url = _redirect_url(str(response.url), location, tls=tls)
+                    url = _redirect_url(
+                        str(response.url), location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain
+                    )
         message = "too many bootstrap redirects"
         raise aiohttp.ClientError(message)
 

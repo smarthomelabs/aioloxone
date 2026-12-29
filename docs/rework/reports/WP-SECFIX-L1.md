@@ -1,16 +1,21 @@
 # SECFIX-L1 · TLS bootstrap
 
-Base and HEAD are `e0c8a53` on `wp/SECFIX-L1-tls`. The linked worktree's
-Git metadata is outside the writable sandbox. Creating `index.lock` while
-staging NEW-1 failed with `Operation not permitted`. No files were staged and no commit
-was created. All edits below, including this report, are in the worktree.
+Base `e0c8a53` on `wp/SECFIX-L1-tls`. The orchestrator committed the
+Remote Connect, redirect and dial checks as `12414ea` and owns subsequent
+commits. The linked worktree's Git metadata is outside the writable sandbox.
+
+STEP 1 READY: Q1 / SL-3. Direct sessions and standalone probes now share HTTPS-first target selection, with contract, spec, changelog and trace tests updated.
+
+STEP 2 READY: Q2 / NEW-3. Direct TLS identity checks, redirect handling, vectors, regression tests, contract and migration notes are ready. The focused run passed 124 tests.
+
+STEP 3 READY: Final gate results and failure breakdown recorded. An unrestricted rerun is still needed for loopback tests, coverage and prek.
 
 ## PR draft
 
 The client rejects a plain-mode request for Remote Connect before sending
 traffic. It also checks bootstrap redirects before following them and checks
 the dial plan before fetching the public key and opening the websocket.
-Two decisions about the first probe and certificate identity remain open.
+The orchestrator approved option A for both Q1 and Q2.
 
 - **NEW-1 (high)**. [P] `MiniserverClient._http_phase` applies
   `decide_tls` to the HTTPS-only service before resolution. A caller passing
@@ -19,31 +24,36 @@ Two decisions about the first probe and certificate identity remain open.
   to skip certificate verification. The existing CloudDNS fallback test now
   explicitly requests the default verification policy. Evidence is
   `docs/spec/transport.md` §§1.2, 2.3 and 2.6 [D v16 p. 13].
-- **SL-3 (high, partial)**. [P] A conflicting redirect fails before the
+- **SL-3 (high)**. [P] A conflicting redirect fails before the
   next GET, including intermediate hops and the public-key fetch. The
-  session carries the TLS decision into `HttpApi` via the optional
-  `require_tls` keyword. The HTTP loop keeps one timeout per attempt and
-  the ten-redirect limit. Automatic discovery still uses aiohttp redirects.
+  session and standalone probe share `_probe_target` before any GET.
+  The selected scheme now carries the decision into `HttpApi`. The HTTP
+  loop keeps one timeout per attempt and the ten-redirect limit.
+  Automatic discovery checks each redirect before following it.
   `plan_dial` checks the final scheme against the caller's choice and a
   TLS resolution. A plain CloudDNS fallback cannot override a caller's TLS
   context. The adoption helper still takes permitted final targets verbatim
   [I, F#11]. Evidence is `docs/spec/transport.md` §§2.3, 2.5, 2.6 and 3.3.
-  See Q1 for the remaining initial HTTP probe.
-- **NEW-3 (medium, pending Q2)**. No new public serial parameter or change
-  to the configured-or-probed serial rule in §2.6. An offline plan check
-  with a synthetic IP, context and no configured serial still accepted the
-  probe's serial as the source for the TLS name.
+  Q1 replaces the initial HTTP request for explicit TLS contexts.
+- **NEW-3 (medium)**. [P] `probe()` and `MiniserverClient` accept
+  keyword-only `expected_serial` for direct connections. The first secure
+  GET, redirect hops and automatic upgrades use the configured identity
+  for TLS at an IP. An HTTP probe can no longer choose the certificate
+  name. An existing DNS name still works without a serial. Evidence is
+  Q2 A, `docs/spec/transport.md` §§2.4–2.7 and the `tls-target-*` and
+  `direct-*` vectors. Migration guidance is in `docs/transport.md`,
+  `docs/cli.md` and the Unreleased changelog.
 
 Shared-file changes in `src/aioloxone/transport/session.py` are confined
-to the constructor documentation and `_http_phase`. No leak-fix paths,
+to direct probing, the constructor and `_http_phase`. No leak-fix paths,
 protected files, fixtures, dependencies or release versions changed.
 No proposed owner patches. No real devices or external services were used.
 
 ### Non-vacuity
 
-Both regression tests failed on the base implementation before the fixes.
-Restoring each affected module to the base reproduced the failures, then
-restoring the fix passed the same tests.
+The first two regression tests failed on the release base. The Q1 and
+Q2 tests failed before their respective changes. Each reversal below was
+tested and the corresponding test passed again after restoration.
 
 - Non-vacuous: reverting the Remote Connect check fails
   `tests/transport/test_session.py::test_remote_plain_choice_is_refused_before_resolution`
@@ -57,41 +67,120 @@ restoring the fix passed the same tests.
   with `Failed: DID NOT RAISE LoxoneConnectionError`. This additional test
   passed again after restoration. The socket-based checks for both GET
   paths require an unrestricted loopback rerun.
+- Non-vacuous: reverting HTTPS-first session probing fails
+  `tests/transport/test_probe.py::test_a_tls_choice_without_a_scheme_dials_the_https_default[False]`.
+  The trace saw HTTP on 1900 instead of HTTPS on 443 both before the fix
+  and after restoring the old target selection. The trace stops before
+  DNS. After restoration, both entry points passed. The focused run gave
+  `113 passed in 0.32s`. Ruff and strict mypy passed.
+- Non-vacuous: reverting to the probe serial fallback fails
+  `tests/transport/test_router_and_rules.py::test_plain_probe_cannot_choose_the_tls_name`
+  and `test_a_redirect_is_adopted_and_its_scheme_decides` with
+  `Failed: DID NOT RAISE LoxoneConnectionError`.
+- Non-vacuous: reverting direct serial comparison fails
+  `tests/transport/test_router_and_rules.py::test_a_mismatched_serial_is_refused_without_echoing_either_value`
+  with `Failed: DID NOT RAISE LoxoneConnectionError`.
+- Non-vacuous: reverting initial TLS hostname construction fails all four
+  cases of `tests/transport/test_probe.py::test_tls_ip_requires_trusted_serial_before_first_request`.
+  The trace asserts no request without a pin and the exact DNS name and
+  port when pinned. Bypassing the same step on redirects fails
+  `tests/transport/test_http.py::test_redirect_to_tls_ip_needs_the_configured_serial_before_following`.
 
-## Questions
+## Decisions
 
-**Q1 · SL-3**. May the session change its first probe for an explicit TLS
-context on a scheme-less host? `docs/contract.md` lines 206–211 explicitly
-distinguish the session's parsed-scheme probe from standalone `probe()`.
-An offline request-start trace aborted before I/O and confirmed that the
-session still starts with HTTP. A plain responder can still influence the
-destination even when its redirect names an HTTPS host.
+- Q1 A [P]. Use HTTPS on the first direct probe with an explicit context.
+  Explicit HTTPS URLs retain their port. Scheme-less inputs use 443.
+- Q2 A [P]. Add a trusted `expected_serial` to direct connections, check
+  the probe against it and require a configured identity for TLS at an IP.
+  The implementation compares the reported serial verbatim, uses the
+  existing `url-choice` reason for a mismatch or conflicting direct and
+  cloud options, and requires one DNS label when building a TLS name.
+  The CLI uses a configured certificate hostname. No serial flag was added.
 
-- **A (recommended)**. Use the same HTTPS-first decision as `probe()` for an
-  explicit TLS context. Update the contract and tests together. This drops
-  compatibility with installations relying on an initial HTTP discovery
-  port. Bare IPs need the identity rule in Q2.
-- **B**. Keep the two-stage contract and require users to supply an
-  explicit HTTPS URL for a protected first probe. This retains the
-  unauthenticated first response on scheme-less inputs.
+## Verification after Q1 and Q2
 
-**Q2 · NEW-3**. May the library require a trusted identity for TLS at an
-IP? `docs/spec/transport.md` §2.6 explicitly accepts the probe's serial.
-`remote_serial` selects cloud resolution and cannot pin a direct connection.
+Offline on Python 3.14.10. The focused run below covered the transport
+rules and vectors, the offline TLS and redirect cases, and the original
+Remote Connect refusal. The expanded run added the contract and errors
+modules, transport policy and CLI TLS option selection. An independent
+request-start trace checked both direct entry points with an explicit
+context, IPv4 and IPv6, a port override on the standalone call, and with
+and without the configured serial. All eight combinations passed before
+DNS. An IPv6 redirect also retained its path, query and adopted cloud domain.
 
-- **A (recommended)**. Add a keyword-only `expected_serial` for direct
-  connections, construct the TLS name before the first secure request and
-  reject a mismatch. Require a configured serial or certificate hostname
-  when the only serial came from HTTP, including automatic upgrades.
-  This changes the API and breaks unpinned IP setups. Update the spec,
-  vectors, contract and migration notes together.
-- **B**. Require callers to provide a certificate hostname for direct
-  TLS and refuse bare IPs without a trusted serial. This avoids a new
-  argument but moves name construction to consumers.
-- **C**. Keep the current fallback. No migration, but the unauthenticated
-  response can still select the certificate identity.
+```text
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+205 files already formatted
+uv run --frozen mypy
+Success: no issues found in 204 source files
+uv run --frozen pytest -p no:cacheprovider --no-cov -q --tb=short [focused selection]
+124 passed in 0.39s
+uv run --frozen pytest -p no:cacheprovider --no-cov -q --tb=no [expanded selection]
+351 passed in 1.69s
+uv run --frozen prek run --all-files
+error: Failed to run hook `end-of-file-fixer`
+  caused by: failed to open file `.agents/skills/review/SKILL.md`: Operation not permitted (os error 1)
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+provenance gate: summary
+  scan similarity: ran (1 of 3 refs), flagged 2
+  scan citations: ran, flagged 18
+provenance gate: findings above are expected until WP-R R.3 is merged.
+provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+```
 
-## Gates
+Prek exited 2. No protected files were edited. The same two references
+remained unavailable under the clean-room restriction. The JSON reports
+again located all flags in the unchanged files described below.
+
+### Full suite after both decisions
+
+```text
+uv run --frozen pytest -q -p no:cacheprovider
+TOTAL                                    14178   1899   3692    124    85%
+Coverage JSON written to file coverage.json
+370 failed, 4259 passed, 2 skipped, 309 errors in 477.05s (0:07:57)
+
+uv run --frozen python scripts/check_coverage.py
+check_coverage: FAIL - 14 module(s) at or below 95.00 %:
+    58.78 %  src/aioloxone/cli/__init__.py
+    89.36 %  src/aioloxone/cli/record.py
+    76.71 %  src/aioloxone/cli/web.py
+    75.79 %  src/aioloxone/discovery.py
+    90.48 %  src/aioloxone/testing/device.py
+    50.00 %  src/aioloxone/testing/harness.py
+    85.71 %  src/aioloxone/testing/pytest_plugin.py
+    33.47 %  src/aioloxone/testing/server.py
+    92.02 %  src/aioloxone/transport/cloud.py
+    81.14 %  src/aioloxone/transport/http.py
+    22.57 %  src/aioloxone/transport/reads.py
+    35.78 %  src/aioloxone/transport/session.py
+    84.87 %  src/aioloxone/transport/supervisor.py
+    71.35 %  src/aioloxone/transport/websocket.py
+```
+
+The full run used the worktree-local offline build cache and limited
+parent Git repository discovery for scratch trees. The table counts
+individual pytest summary entries by their reported error.
+
+| Group | Bind permission errors | Other permission errors | Other failures or errors |
+| --- | ---: | ---: | ---: |
+| Transport | 320 | 4 | 0 |
+| Testing kit | 204 | 0 | 2 |
+| CLI | 37 | 3 | 0 |
+| Discovery | 0 | 6 | 0 |
+| Meta | 0 | 0 | 1 |
+| R3 | 0 | 0 | 102 |
+| Total | 561 | 13 | 105 |
+
+The two new fake-device mismatch cases could not bind. The 105 other
+results comprise 47 R3 failures, 55 R3 errors, the guard patch ordering
+test and the two testing plugin subprocess tests below. Their causes
+remain unverified. No transport assertion failure was reported. The
+orchestrator needs to rerun the gates outside the sandbox.
+
+## Initial gates (before Q1 and Q2)
 
 Offline on Python 3.14. The focused run selected the router and vector
 modules, the new offline HTTP and Remote Connect checks and the standalone

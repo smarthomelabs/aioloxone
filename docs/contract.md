@@ -191,7 +191,7 @@ domain, the constructor's host string, a journalled address — is a defect.
 pass, `None` when the probe carried nothing. It is a readout for a repair
 flow; the TLS decision stays the constructor's `ssl` choice.
 
-`aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None) -> ApiKeyInfo`
+`aioloxone.probe(session, host, *, port=None, ssl=None, expected_serial=None, sleep=None) -> ApiKeyInfo`
 is the one call for a consumer that must know what is on the other end
 **before** it builds a session — a discovery or configuration flow, the Home
 Assistant config flow first. It sends the transport's API-key probe and nothing
@@ -201,17 +201,37 @@ answers the typed record `aioloxone.transport.MiniserverClient.probe` carries:
 `local` and `is_in_trust`. It takes the same caller-owned
 `aiohttp.ClientSession` and the same §2.3 `ssl` value as the constructor, so a
 TLS choice means the same thing in both places, and its configuration refusals
-are the same `LoxoneConnectionError` (`url-scheme`, `url-host`, `url-choice`).
+are the same `LoxoneConnectionError` (`url-scheme`, `url-host`, `url-choice`,
+`tls-target-no-serial`).
 
-The target it dials is §2.3's decision applied once: `port` when given, else
-the port the input names, else the scheme's default, and a TLS choice on a
-scheme-less input dials the HTTPS default (§2.3's upgrade). One target, dialled
-directly — a session's own pass probes at the parsed scheme and port and only
-then upgrades, so the two answer for different things. `sleep` is the §3.3
+Both `probe()` and each direct session pass apply §2.3 before the first
+request [P]. A caller-built TLS context with a scheme-less address starts
+over HTTPS on port 443, even if the input includes a plain port. An explicit
+HTTPS URL keeps its port. The standalone `port` argument overrides either
+default. Automatic discovery (no scheme and `ssl=None`) still probes over
+HTTP and the session can upgrade after the reply. `sleep` is the §3.3
 back-off, injectable for the same reason a session's is: a test seam, never
 something a configuration flow passes. It reports; it does not gate: the
 firmware floor stays the caller's question (`meets_minimum_firmware` below), and
 `connect()` still hands back a non-optional probe of its own.
+
+Both `MiniserverClient` and `probe()` accept a keyword-only
+`expected_serial: str | None = None` for direct connections [P, §2.6].
+Supply it from trusted configuration. The client checks the reported
+`snr` for exact equality on every direct pass, including reconnects.
+`ApiKeyInfo.check_serial(expected_serial)` performs this check and accepts
+`None` when no identity was supplied. A mismatch raises `url-choice`
+without either value in the error, before any public-key request or login.
+The same reason covers combining `expected_serial` with `remote_serial`
+or using `ssl=False` with Remote Connect. Both fail before resolution.
+
+For TLS at a bare IP, including a redirect or an automatic upgrade, the
+client builds the certificate hostname **before** sending the first secure
+request. It uses only the configured direct or remote serial. Missing
+identity raises `tls-target-no-serial` instead of trusting an HTTP reply.
+An existing certificate hostname needs no serial. A plain probe can still
+report a serial for discovery. Its value alone cannot authenticate a device.
+See [migration guidance](transport.md#migrating-direct-tls-connections).
 
 A consumer may check the supported floor before it builds a session, so
 "firmware too old" is an answer in a configuration flow rather than a failed

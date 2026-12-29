@@ -30,8 +30,8 @@ from aioloxone.transport.cloud import (
     tls_dial_target,
     ws_url,
 )
-from aioloxone.transport.http import decide_tls, http_error, parse_probe
-from aioloxone.transport.rules import evaluate_predicate, initial_tables_complete
+from aioloxone.transport.http import ApiKeyInfo, decide_tls, http_error, parse_probe
+from aioloxone.transport.rules import evaluate_predicate, initial_tables_complete, plan_dial
 from aioloxone.transport.tuning import SECURED_COMMAND_TIMEOUT
 from aioloxone.transport.websocket import keepalive_due, watchdog_expired
 
@@ -40,7 +40,7 @@ _CASES: list[dict[str, Any]] = json.loads(_VECTORS.read_text(encoding="utf-8"))[
 
 #: Families this package answers, and the ones the supervisor (WP-A.7) owns.
 _ONE_PASS: tuple[str, ...] = ("url", "tls", "dyndns", "redirect", "remote", "tls-target", "probe", "initial")
-_ONE_PASS += ("http", "watchdog", "keepalive", "verify", "secured")
+_ONE_PASS += ("http", "watchdog", "keepalive", "verify", "secured", "direct")
 _SUPERVISOR = ("close", "code", "backoff", "jitter", "escalate")
 
 
@@ -164,6 +164,33 @@ def test_tls_dial_target(case: dict[str, Any]) -> None:
     result = _triple(tls_dial_target(target, serial))
     result.pop("cloud_domain", None)
     assert result == case["expect"]
+
+
+_DIRECT = [case for case in _CASES if "plain_probe" in case["given"]]
+
+
+@pytest.mark.parametrize("case", _DIRECT, ids=_ids(_DIRECT))
+def test_direct_probe_plan(case: dict[str, Any]) -> None:
+    given = case["given"]
+    target = given.get("tls_dial_target", given)
+    host = target["host"]
+    serial = target.get("serial", given.get("expected_serial"))
+
+    def dial() -> DialTarget:
+        return plan_dial(
+            address=parse_url(host),
+            ssl=None,
+            probed=DialTarget(scheme="http", host=host, port=80),
+            probe=ApiKeyInfo(version="17.0", **given["plain_probe"]),
+            final_url=f"http://{host}/jdev/cfg/apiKey",
+            serial=serial,
+            resolved=False,
+        ).target
+
+    if "error" in case["expect"]:
+        assert _error_word(dial) == case["expect"]
+    else:
+        assert _triple(dial()) == case["expect"]
 
 
 _PROBE = _cases("probe")

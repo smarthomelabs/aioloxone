@@ -161,8 +161,8 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
         probed: The target the probe was sent to.
         probe: The probe result (§2.7).
         final_url: The probe's URL after redirects (§2.5).
-        serial: The configured serial, else ``None`` (the probe's ``snr`` is
-            used then — §2.6 "neither configured nor from the probe").
+        serial: The configured serial, else ``None``. The probe cannot supply
+            a trusted certificate identity (§2.6) [P].
         resolved: The probed target came from Remote Connect resolution, whose
             scheme is the service's, not a caller choice (§2.6).
 
@@ -176,6 +176,8 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
     Raises:
         LoxoneConnectionError: ``url-choice`` or ``tls-target-no-serial``.
     """
+    if not resolved:
+        probe.check_serial(serial)
     adopted = apply_redirect_target(final_url)
     adopted = DialTarget(scheme=adopted.scheme, host=adopted.host, port=adopted.port, cloud_domain=probed.cloud_domain)
     redirected = (adopted.scheme, adopted.host, adopted.port) != (probed.scheme, probed.host, probed.port)
@@ -194,7 +196,7 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
                 port=tls_port_for_upgrade(adopted.port),
                 cloud_domain=adopted.cloud_domain,
             )
-    return DialPlan(target=tls_dial_target(adopted, serial or probe.serial), warn_expired_certificate=warn)
+    return DialPlan(target=tls_dial_target(adopted, serial), warn_expired_certificate=warn)
 
 
 def fenc_value(text: str) -> ReplyValue:

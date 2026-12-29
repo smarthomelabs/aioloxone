@@ -252,7 +252,7 @@ def tls_dial_target(
 ) -> DialTarget:
     """Rebuild a TLS dial at a bare IP as the dyndns hostname (transport §2.6) [D v16 p. 10-11 + P].
 
-    The single reader of the serial for dialling. A hostname passes through
+    Only a configured serial may supply the DNS label [P]. A hostname passes through
     unchanged, a plain dial keeps its IP, and a TLS dial at a bare IP becomes
     ``dyndns_hostname(ip, serial, cloud_domain)`` under the adopted
     ``cloud_domain`` (or the default) — "certificates cannot be created for
@@ -260,7 +260,8 @@ def tls_dial_target(
 
     Raises:
         LoxoneConnectionError: ``reason="tls-target-no-serial"`` when the dial is
-            TLS at an IP and no serial is known.
+            TLS at an IP without a configured serial, or ``url-choice`` for
+            a serial that cannot form one DNS label.
     """
     host = target.host.strip("[]")
     if not target.tls or not is_ip_address(host):
@@ -268,6 +269,9 @@ def tls_dial_target(
     if not serial:
         message = "a TLS dial at an IP address needs the device serial"
         raise _configuration(message, reason=ErrorReason.TLS_TARGET_NO_SERIAL)
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", serial):
+        message = "the configured serial cannot form a TLS hostname"
+        raise _configuration(message, reason=ErrorReason.URL_CHOICE)
     domain = target.cloud_domain or DEFAULT_CLOUD_DOMAIN
     return DialTarget(
         scheme=target.scheme,

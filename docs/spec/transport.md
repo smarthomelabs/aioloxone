@@ -130,9 +130,15 @@ spelling]:
   paragraph's first sentence; pinned by `tls-003`, whose URL carried
   port 443 and whose decision never saw it).
 
+[P] Both direct entry points apply this decision **before** the API-key
+probe on every pass. A TLS context with a scheme-less input selects HTTPS
+on 443 even when the input includes a port. An explicit HTTPS URL keeps
+its port. The standalone probe's `port` keyword takes precedence.
+
 A caller that supplies a contradiction — an explicit `https` scheme
-with `ssl=False` — is refused as a configuration error (§3.6's map,
-`url-choice`) before any probe [P]. Cases: `vectors/transport.json`
+or `remote_serial` with `ssl=False`, or a plain scheme with a TLS
+context — is refused as a configuration error (§3.6's map,
+`url-choice`) before any probe or cloud resolution [P]. Cases: `vectors/transport.json`
 (`tls-*`).
 
 2.4 TLS hostnames: certificates cover the Loxone dynamic-DNS name
@@ -163,8 +169,12 @@ adopted `DataCenter` of §2.6 — never from a caller's free text — so the
 rebuilt host and the certificate always name the same data center [D v16
 p. 13 + P]. Cases: `dyndns-*`.
 
-2.5 **Cloud redirect keeps the session's view of the device.** When the
-API-key probe is served through a Loxone cloud address, the served URL
+2.5 **Cloud redirect keeps the session's view of the device.** [P] Check
+every redirect of the API-key probe and public-key GET before following it.
+A GET that starts with HTTPS must stay on HTTPS, and `ssl=False` cannot
+redirect to HTTPS. A conflict raises `url-choice`. Automatic HTTP discovery
+can change scheme. Apply §2.6 before each secure hop, including the first one.
+When the API-key probe is served through a Loxone cloud address, the served URL
 redirects to the device's own address, and the redirect can change
 scheme, host and port together. Rule: after following redirects, the
 transport adopts the **final URL's** scheme/host/port as the session
@@ -233,7 +243,7 @@ step a pure URL decision plus one HTTP GET through the injected session
    [P].
 
 **A TLS target is never dialled at an IP.** Whatever produced the
-address — CloudDNS `IP`/`IPHTTPS`, a Remote Connect `url` or 307
+address — direct configuration, CloudDNS `IP`/`IPHTTPS`, a Remote Connect `url` or 307
 `Location`, or the §2.5 adopted redirect — a TLS dial whose host is a
 bare IP is rebuilt as `dyndns_hostname(ip, serial, cloud_domain):port`
 (§2.4), `cloud_domain` the adopted `DataCenter` of the bullet above or
@@ -248,15 +258,27 @@ p. 10: plain HTTP/WSS-vs-WS needs no hostname].
 **Rebuild placement, normative** [P — WP-G.12 T-7]: the adoption helper
 `apply_redirect_target` (§2.5) adopts the final URL's scheme/host/port
 **verbatim — it never rebuilds**; the rebuild is one later step,
-`tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied to
-whatever produced the address (the §2.5 adopted triple, a CloudDNS
-pair, a Remote Connect target). It is the single place that reads a
+`tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied
+before the first TLS probe, each TLS redirect, and the final dial.
+It is the single place that reads a
 serial for dialling: a host that is already a hostname passes through
 unchanged [P]; a bare-IP host under a TLS scheme is rebuilt with §2.4's
-builder; and a TLS dial with no serial known — neither configured nor
-from the probe (§2.7) — is refused as the configuration-class error
-`tls-target-no-serial` (§3.6's map) rather than surfacing as an
-expected certificate failure. Cases: `remote-*`, `tls-target-*`.
+builder. Only the configured `expected_serial` (direct) or `remote_serial`
+(cloud) supplies the DNS label. A missing serial raises
+`tls-target-no-serial` before the secure request, even when a previous
+plain HTTP reply reported a serial. An unusable DNS label raises
+`url-choice` [P, SECFIX-L1 Q2]. This applies equally to automatic upgrades.
+
+[P] The direct session and standalone probe take a keyword-only
+`expected_serial: str | None = None`. Supplying it together with
+`remote_serial` raises `url-choice` before resolution. If configured, it
+must match the direct probe's `snr` exactly on every pass, including
+hostname and plain connections. A mismatch raises `url-choice` before
+key retrieval without echoing either value. Matching an HTTP reply does
+not authenticate that transport. Cases in `vectors/transport.json` include
+`remote-*`, `tls-target-*` and `direct-*`. A `plain_probe` input checks
+the dial after automatic discovery using the supplied target's configured
+serial, if any.
 
 The adopted triple and the adopted domain are what the session's
 `target` accessor exposes (§5.7; **contract pending gate item
@@ -287,7 +309,7 @@ Fields, and the behaviour when one is absent [R + O + P]:
 
 | Field | Type | Absent means |
 |---|---|---|
-| `snr` | string, **required** | `probe-reply-unparsable` — nothing downstream can be built without it; the transport forwards it verbatim as the `{snr}` of §2.6 and never rewrites it, and it is a personal field under the redaction rule set (§9.2) [P] |
+| `snr` | string, **required** | `probe-reply-unparsable`. The transport reports it verbatim and checks it against a configured direct serial (§2.6). It is personal data (§9.2) and cannot supply the TLS name [P]. |
 | `version` | string, **required** | `probe-reply-unparsable` — the firmware floor decision (§4.9 of `auth.md`) reads it [P] |
 | `key` | string (hex text) | no API key is known; nothing in this library's flow requires it [R — the field is present and hex-encoded on the observed device + P] |
 | `httpsStatus` | integer: `1` TLS available, `2` certificate expired | no TLS information: §2.3's no-information branch applies — this is the ordinary Gen 1 shape [D v16 p. 8 step 1b, p. 10 + R — absent in the Gen 1 capture + O] |

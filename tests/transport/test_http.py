@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from ipaddress import IPv4Address
 from typing import Any
 
 import aiohttp
@@ -63,6 +64,21 @@ def test_bootstrap_tls_redirects_check_each_hop() -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
         _redirect_url(second, "http://device.invalid/last", tls=True)
     assert caught.value.reason == "url-choice"
+
+
+def test_redirect_to_tls_ip_needs_the_configured_serial_before_following() -> None:
+    """[P] An automatic redirect can be the first secure GET (§2.6)."""
+    base = "http://device.invalid/"
+    location = f"https://{IPv4Address(0)}:8443/next?x=1"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url(base, location, tls=None)
+    assert caught.value.reason == "tls-target-no-serial"
+    assert _redirect_url(base, location, tls=None, serial="trusted") == (
+        "https://0-0-0-0.trusted.dyndns.loxonecloud.com:8443/next?x=1"
+    )
+    with pytest.raises(LoxoneConnectionError) as invalid:
+        _redirect_url(base, location, tls=True, serial="two.labels")
+    assert invalid.value.reason == "url-choice"
 
 
 @pytest.mark.parametrize("location", ["https://[", "file:///local", "https://user@device.invalid"])
