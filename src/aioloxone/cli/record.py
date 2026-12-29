@@ -94,12 +94,13 @@ class TappedFrame:
         t: Seconds since recording started.
         direction: ``in`` from the Miniserver, ``out`` from the client.
         data: A text message, or a header with its body (the corpus's logical form).
+            Not anonymised yet, so it is left out of the ``repr``.
         file: The frame is a file body (header identifier 1); never kept.
     """
 
     t: float
     direction: Literal["in", "out"]
-    data: bytes | str
+    data: bytes | str = field(repr=False)
     file: bool = False
 
 
@@ -111,14 +112,15 @@ class FrameTap:
     body (protocol §1.1); the tap joins the two into one logical frame, the
     form ``frames.jsonl`` stores (``docs/corpus.md``). A header that announces
     no body (keepalive, out-of-service, an estimated header replaced by the
-    exact one) is a frame of its own.
+    exact one) is a frame of its own. The frames are raw until the recording is
+    anonymised, so neither they nor the pending header are in the ``repr``.
     """
 
     monotonic: Callable[[], float] = time.monotonic
-    frames: list[TappedFrame] = field(default_factory=list)
+    frames: list[TappedFrame] = field(default_factory=list, repr=False)
     _armed: bool = False
     _start: float = 0.0
-    _pending: bytes | None = None
+    _pending: bytes | None = field(default=None, repr=False)
 
     def arm(self) -> None:
         """Start keeping frames; ``t`` counts from now."""

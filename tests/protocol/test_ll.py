@@ -191,6 +191,22 @@ def test_token_reply_is_the_bare_string_shape_and_is_auth_traffic() -> None:
     assert "PLACEHOLDER" not in repr(reply)  # §6.4's secrecy note: the carrier must not print itself
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"LL":{"control":"jdev/sys/getjwt/HASH-MARKER/u","code":200,"value":{"token":"VALUE-MARKER"}}}',
+        '{"LL":{"control":"dev/sps/ios/HASH-MARKER/x/On","value":["VALUE-MARKER"],"Code":"200"}}',
+        "<html><body><errorcode>404</errorcode>VALUE-MARKER</body></html>",
+    ],
+)
+def test_no_reply_prints_what_the_device_sent(text: str) -> None:
+    """auth §9.1: the ``repr`` of a parsed reply shows its code, never its echo, value or page."""
+    reply = parse_ll(text)
+    for rendered in (repr(reply), repr([reply])):
+        assert "MARKER" not in rendered
+        assert "code=" in rendered  # what is not secret stays diagnosable
+
+
 def test_html_error_page_never_counts_as_auth_traffic() -> None:
     """An unknown route answers HTML; it carries no control word (§6.5, §6.7)."""
     page = recognise_html_error("<html><body><errorCode>404</errorCode></body></html>")

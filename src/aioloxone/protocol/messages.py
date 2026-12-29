@@ -69,9 +69,11 @@ class TextReply:
     It goes to :func:`aioloxone.protocol.ll.parse_ll` and from there to command
     correlation — never to a state subscriber, and never to the file requester
     unless a file request is outstanding (§3.5's file-answer rule, **LC-F.8-1**).
+    The text is left out of the ``repr``: an auth reply is one of these (auth
+    spec §9.1).
     """
 
-    text: str
+    text: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -82,10 +84,11 @@ class TextFile:
     :class:`BinaryFile` stays "file whose bytes are not text". Added under
     §10.6 (CG-5's additive-union rule) because §2.2 leaves the identifier a
     text-content file carries unrecorded — the framer stays identifier-faithful
-    and the frame type picks between these two carriers.
+    and the frame type picks between these two carriers. The text is left out of
+    the ``repr``: the structure file is personal data.
     """
 
-    text: str
+    text: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

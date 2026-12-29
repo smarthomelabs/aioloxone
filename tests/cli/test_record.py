@@ -329,6 +329,19 @@ def test_the_tap_joins_headers_and_bodies_into_logical_frames() -> None:
     assert tap.frames[0].t == 0.5
 
 
+def test_the_tap_never_prints_a_raw_frame() -> None:
+    """auth §9.1: what the tap holds is not anonymised yet, so no ``repr`` shows it."""
+    tap = record.FrameTap()
+    tap.arm()
+    tap.sent("MARKER-out")
+    tap.received(aiohttp.WSMsgType.BINARY, b"MARKER-in")
+    tap.received(aiohttp.WSMsgType.BINARY, b"\x03\x00MARKER")  # eight bytes: a header still pending
+    assert tap._pending is not None  # noqa: SLF001 - the pending header is what must not print
+    assert len(tap.frames) == 2
+    for rendered in (repr(tap), repr(tap.frames)):
+        assert "MARKER" not in rendered
+
+
 async def test_the_tapped_response_class_copies_both_directions(house_fake: FakeMiniserver) -> None:
     tap = record.FrameTap()
     tap.arm()

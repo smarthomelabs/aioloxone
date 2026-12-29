@@ -14,7 +14,7 @@ holds that open.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from struct import Struct
 from typing import TYPE_CHECKING, Final
 from uuid import UUID
@@ -73,19 +73,26 @@ WEATHER_ENTRY_SIZE: Final = _WEATHER_ENTRY.size
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StateEntry:
-    """One value-table record: a control's reported float value (§5.1)."""
+    """One value-table record: a control's reported float value (§5.1).
+
+    The value is left out of the ``repr``: the credential rule of
+    ``structure.md`` SR-7.1 is applied later, so it can still hold a raw code.
+    """
 
     uuid: str
-    value: float
+    value: float = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextEntry:
-    """One text-table record: a control's text and the icon that carries it (§5.2)."""
+    """One text-table record: a control's text and the icon that carries it (§5.2).
+
+    The text is left out of the ``repr`` for the reason :class:`StateEntry` gives.
+    """
 
     uuid: str
     icon_uuid: str
-    text: str
+    text: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

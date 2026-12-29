@@ -15,6 +15,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   and the control uuid, with `***` for every other argument. The `repr` of a
   protocol `Send` action follows the same rule. If you read these log lines to
   see which action was sent, note that `On` and `Off` are masked too.
+- Printing a parsed reply, a received table or file, or the recorder's frame
+  buffer no longer shows its contents. A reply can carry a token or a key, and
+  recorded frames are not anonymised yet. The fields themselves are unchanged;
+  only `repr()` leaves them out.
 
 ## 0.3.0 - 2026-12-28
 
