@@ -1810,16 +1810,17 @@ class MiniserverClient:
         """Apply a parsed structure and index its controls by both addresses.
 
         The structure decides which states are credentials, so the values cached
-        under the previous one, or under none, are classified again.
+        under the previous one, or under none, are classified again. States and
+        controls are built first and installed together with the structure, so a
+        failure here leaves the previous three in place.
         """
-        self._structure = structure
-        self._states = {uuid: self._redacted(uuid, value) for uuid, value in self._states.items()}
+        states = {uuid: _redacted(structure, uuid, value) for uuid, value in self._states.items()}
         index: dict[str, Control] = {}
         for control in structure.all_controls.values():
             index[control.uuid] = control
             if control.uuid_action:
                 index[control.uuid_action] = control
-        self._controls = index
+        self._structure, self._controls, self._states = structure, index, states
 
     # ------------------------------------------------------------- receive pump
 
@@ -2035,23 +2036,6 @@ class MiniserverClient:
             for event in events:
                 await self._emit(cast("SessionEvent", event))
 
-    def _redacted(self, uuid: str, state: StateValue) -> StateValue:
-        """Return ``state`` with a credential value redacted, whichever table carried it.
-
-        Owner ruling 2026-11-10: the transport is the step; the rule is the
-        structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
-        never a second rule set here. An element-wise redacted value (the NFC
-        learn result) is delivered as its JSON text. Without a structure nothing
-        is classified yet: :meth:`_apply_structure` redacts what was cached.
-        """
-        structure = self._structure
-        if structure is None:
-            return state
-        redacted = structure.index.redact_value(uuid, state.value)
-        if redacted is state.value:
-            return state
-        return replace(state, value=redacted if isinstance(redacted, str) else json.dumps(redacted))
-
     def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
         """Record a table that completed after ``enablebinstatusupdate`` was sent (transport §3.5).
 
@@ -2081,7 +2065,7 @@ class MiniserverClient:
         Every state passes here, so this is where a credential value is redacted
         (contract ordering guarantee 5). Returns the value as it was stored.
         """
-        value = self._redacted(uuid, value)
+        value = _redacted(self._structure, uuid, value)
         self._states[uuid] = value
         for waiter in self._verify_waiters.pop(uuid, []):
             if not waiter.done():
@@ -2557,6 +2541,23 @@ def _value_text(reply: ParsedReply) -> str | None:
     if value is None:
         return None
     return value if isinstance(value, str) else json.dumps(value)
+
+
+def _redacted(structure: Structure | None, uuid: str, state: StateValue) -> StateValue:
+    """Return ``state`` with a credential value redacted, whichever table carried it.
+
+    Owner ruling 2026-11-10: the transport is the step; the rule is the
+    structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
+    never a second rule set here. An element-wise redacted value (the NFC
+    learn result) is delivered as its JSON text. Without a structure nothing
+    is classified yet: ``_apply_structure`` redacts what was cached.
+    """
+    if structure is None:
+        return state
+    redacted = structure.index.redact_value(uuid, state.value)
+    if redacted is state.value:
+        return state
+    return replace(state, value=redacted if isinstance(redacted, str) else json.dumps(redacted))
 
 
 def _describe(reply: ParsedReply) -> str:

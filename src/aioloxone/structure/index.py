@@ -317,8 +317,8 @@ def _redact_learn_result(value: object) -> object:
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
-        except ValueError:
-            return REDACTION  # SR-7.2: text that claims to be the result but does not parse
+        except (ValueError, RecursionError):
+            return REDACTION  # SR-7.2: text that claims to be the result but does not parse, however it fails
     if not isinstance(payload, list) or not all(isinstance(element, Mapping) for element in payload):
         return REDACTION  # SR-7.1: not a JSON array of objects — fail safe, replace whole
     return [_redact_element(element) for element in payload]
