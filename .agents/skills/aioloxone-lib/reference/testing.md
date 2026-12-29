@@ -24,8 +24,8 @@ tests/meta/          agent-file sync test
    stay local and are reviewed before voluntary sharing. Hand-made structure
    files are marked `synthetic` in their name and never claim a state or
    command that is not [D] or [O].
-4. **Immutable fixtures.** Add a new capture directory; never edit an existing one (the guard
-   hooks and the protected-files check block it).
+4. **Immutable fixtures.** Leave existing evidence untouched. Keep all new hardware
+   recordings outside the repository and add only synthetic test cases.
 5. **Freeze time** with an injected clock (protocol) or `freezegun`/loop time control
    (transport) for token expiry and backoff; no `sleep` in tests.
 6. **Non-vacuity.** For every regression test: reintroduce the defect (revert the fix or flip
