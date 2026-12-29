@@ -18,9 +18,9 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
-from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, parse_probe
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
-from .conftest import InstantClock
+from .conftest import InstantClock, RequestLog
 
 _PROBE = "{'snr': '001122334455', 'version': '17.2.8.28', 'httpsStatus': 1}"
 
@@ -52,6 +52,46 @@ async def test_probe_reads_the_pseudo_json_and_the_final_url(serve: Any, http: a
     assert info == ApiKeyInfo(serial="001122334455", version="17.2.8.28", https_status=1)
     assert final_url.endswith("/jdev/cfg/apiKey")
     assert "001122334455" not in repr(info)
+
+
+def test_bootstrap_tls_redirects_check_each_hop() -> None:
+    """[P] A later HTTPS hop cannot undo an intervening downgrade (§2.3)."""
+    base = "https://device.invalid/jdev/cfg/apiKey"
+    second = _redirect_url(base, "//relay.invalid/next", tls=True)
+    assert second == "https://relay.invalid/next"
+    assert _redirect_url(second, "/last", tls=True) == "https://relay.invalid/last"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url(second, "http://device.invalid/last", tls=True)
+    assert caught.value.reason == "url-choice"
+
+
+@pytest.mark.parametrize("location", ["https://[", "file:///local", "https://user@device.invalid"])
+def test_unusable_bootstrap_redirect_is_refused(location: str) -> None:
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url("https://device.invalid/", location, tls=True)
+    assert caught.value.reason == "url-host"
+
+
+@pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
+async def test_plain_mode_refuses_a_tls_redirect_before_following_it(
+    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str
+) -> None:
+    """[P] Each hop must respect §2.3, even after a relative redirect."""
+
+    async def first(_: web.Request) -> web.Response:
+        raise web.HTTPFound(location="/second")
+
+    async def second(request: web.Request) -> web.Response:
+        raise web.HTTPTemporaryRedirect(str(request.url.with_scheme("https")))
+
+    app = web.Application()
+    app.router.add_get(f"/{path}", first)
+    app.router.add_get("/second", second)
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text(path)
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == [f"/{path}", "/second"]
 
 
 async def test_a_transport_failure_is_retried_then_succeeds(serve: Any, http: aiohttp.ClientSession) -> None:

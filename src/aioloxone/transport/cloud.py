@@ -70,7 +70,8 @@ _SCHEME_PREFIX: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _DECIMAL: Final = re.compile(r"^\d+$")
 _HOST_FORM_FORBIDDEN: Final = re.compile(r"[\s/\[\]]")
 _CODE_OK: Final[int] = 200
-_REDIRECT_STATUSES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+#: HTTP redirects recognised during resolution and bootstrap (§2.5-§2.6) [P].
+REDIRECT_STATUSES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -334,7 +335,7 @@ def remote_connect_redirect_target(status: int, location: str | None) -> DialTar
         LoxoneConnectionError: ``remote-status-<n>`` for anything but a redirect
             carrying a ``Location``.
     """
-    if status not in _REDIRECT_STATUSES or not location:
+    if status not in REDIRECT_STATUSES or not location:
         raise _remote_status(status)
     return _https_target(location)
 

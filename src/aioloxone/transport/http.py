@@ -15,12 +15,14 @@ exactly one parser, :func:`parse_probe`, feeding the typed
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
@@ -42,7 +44,7 @@ from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_htm
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
-from aioloxone.transport.cloud import DialTarget, http_url
+from aioloxone.transport.cloud import REDIRECT_STATUSES, DialTarget, http_url
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -62,6 +64,7 @@ __all__ = [
 _LOGGER: Final = logging.getLogger(__name__)
 
 _CODE_OK: Final[int] = 200
+_MAX_REDIRECTS: Final[int] = 10  # aiohttp's default limit
 
 #: transport §3.6 rows 1-8: one class per status, the single place this layer
 #: names a class for an HTTP reply [P on D v16 p. 9, 34]. Row 9 (transport
@@ -251,6 +254,20 @@ def decide_tls(scheme: str | None, ssl: object, https_status: int | None) -> Tls
 type Sleep = Callable[[float], Awaitable[None]]
 
 
+def _redirect_url(base: str, location: str, *, tls: bool) -> str:
+    """Resolve one bootstrap hop and check §2.3 before sending the GET [P]."""
+    try:
+        url = urljoin(base, location)
+        target = urlsplit(url)
+        if target.scheme in {"http", "https"} and target.hostname and target.username is None:
+            decide_tls(target.scheme, tls, None)
+            return url
+    except ValueError:
+        pass
+    message = "the bootstrap redirect has no usable HTTP address"
+    raise LoxoneConnectionError(message, reason=ErrorReason.URL_HOST)
+
+
 class HttpApi:
     """The bootstrap GETs on the injected session (transport §3.1, §3.3).
 
@@ -260,6 +277,8 @@ class HttpApi:
         ssl: The aiohttp ``ssl`` value the caller decided (``False``, ``True`` for
             the session default, or a caller-built context).
         sleep: The back-off sleep.
+        require_tls: Enforce the caller's TLS choice on redirects even when
+            the session probes a scheme-less address over HTTP (§2.3) [P].
         tries: Total tries per GET (``HTTP_CONNECT_TRIES``).
         timeout: Per-request timeout (``HTTP_REQUEST_TIMEOUT``).
         base_delay: Exponential base of the retry delay (``HTTP_RETRY_BASE_DELAY``).
@@ -272,6 +291,7 @@ class HttpApi:
         *,
         ssl: SslArgument,
         sleep: Sleep,
+        require_tls: bool = False,
         tries: int = tuning.HTTP_CONNECT_TRIES,
         timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
         base_delay: float = tuning.HTTP_RETRY_BASE_DELAY,
@@ -280,6 +300,11 @@ class HttpApi:
         self._session = session
         self.target = target
         self._ssl = ssl
+        self._redirect_tls: bool | None = None
+        if target.tls or require_tls:
+            self._redirect_tls = True
+        elif ssl is False:
+            self._redirect_tls = False
         self._sleep = sleep
         self._tries = tries
         self._timeout = timeout
@@ -287,12 +312,22 @@ class HttpApi:
 
     async def _get_once(self, path: str) -> tuple[int, str, str]:
         """One GET: status, body text and the final URL after redirects."""
-        async with self._session.get(
-            http_url(self.target, path),
-            ssl=self._ssl,
-            timeout=aiohttp.ClientTimeout(total=self._timeout),
-        ) as response:
-            return response.status, await response.text(errors="replace"), str(response.url)
+        url = http_url(self.target, path)
+        timeout = aiohttp.ClientTimeout(total=self._timeout)
+        tls = self._redirect_tls
+        # Keep one §3.3 budget across all hops. Only automatic discovery
+        # delegates redirect handling to aiohttp (§2.5) [P].
+        async with asyncio.timeout(self._timeout):
+            for _ in range(_MAX_REDIRECTS):
+                async with self._session.get(
+                    url, ssl=self._ssl, timeout=timeout, allow_redirects=tls is None
+                ) as response:
+                    location = response.headers.get("Location") or response.headers.get("URI")
+                    if tls is None or response.status not in REDIRECT_STATUSES or not location:
+                        return response.status, await response.text(errors="replace"), str(response.url)
+                    url = _redirect_url(str(response.url), location, tls=tls)
+        message = "too many bootstrap redirects"
+        raise aiohttp.ClientError(message)
 
     async def get_text(self, path: str) -> tuple[str, str]:
         """GET ``path`` with the §3.3 budget; return the body text and the final URL.

@@ -167,7 +167,7 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
             scheme is the service's, not a caller choice (§2.6).
 
     Returns:
-        The plan. A redirect adopts the final URL's scheme, host and port
+        The plan. A redirect compatible with §2.3 adopts the final URL's scheme, host and port
         verbatim and its HTTPS-ness decides the dial (§2.5, [I] **F#11**);
         otherwise :func:`aioloxone.transport.http.decide_tls` decides, and a
         no-choice TLS upgrade over a plain probe dials :func:`tls_port_for_upgrade`.
@@ -180,7 +180,10 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
     adopted = DialTarget(scheme=adopted.scheme, host=adopted.host, port=adopted.port, cloud_domain=probed.cloud_domain)
     redirected = (adopted.scheme, adopted.host, adopted.port) != (probed.scheme, probed.host, probed.port)
     warn = False
-    if not redirected and not resolved:
+    if redirected or resolved:
+        # [P] A redirect cannot cancel the caller's TLS choice or a TLS-only resolution (§2.3, §2.6).
+        decide_tls(adopted.scheme, True if probed.tls else ssl, None)
+    else:
         typed = address.scheme if address.scheme_given else None
         decision = decide_tls(typed, ssl, probe.https_status)
         warn = decision.warn

@@ -6,6 +6,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 (`A.4`) point at `docs/rework/prompts/`, and `F#<n>` / `LC-…` ids at
 `LIVE-CHECKS.md`.
 
+## Unreleased
+
+### Security
+
+- Bootstrap redirects can no longer switch an HTTPS probe or public-key
+  request to HTTP. Redirects that conflict with an explicit TLS context
+  or `ssl=False` fail with `url-choice` before the next request (SL-3).
+- When using `remote_serial`, omit `ssl` or pass a TLS context. The client
+  now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
+  Previously this combination disabled certificate checks on HTTPS requests
+  and the secure websocket (NEW-1).
+
 ## 0.3.0 - 2026-12-28
 
 ### Added

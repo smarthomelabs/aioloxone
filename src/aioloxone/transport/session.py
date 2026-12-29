@@ -341,7 +341,8 @@ class MiniserverClient:
             is drawn when ``None`` (persist it with the token, CG-G10-10).
         structure_store: The persistent structure cache seam (CG-G10-3).
         remote_serial: Dial through Remote Connect / CloudDNS for this serial
-            (§2.6) instead of ``host``.
+            (§2.6) instead of ``host``. Remote Connect requires TLS, so
+            ``ssl=False`` is refused with ``url-choice`` before resolution [P].
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
         rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
         auth_failures: The caller-owned history of the transient-401 window for
@@ -1254,20 +1255,21 @@ class MiniserverClient:
         """Probe, decide the dial, fetch the public key (transport §2.3-§2.7, §3.1)."""
         address = parse_url(self._host) if self._remote_serial is None else None
         if address is not None:
-            decide_tls(address.scheme if address.scheme_given else None, self._ssl, None)
+            decision = decide_tls(address.scheme if address.scheme_given else None, self._ssl, None)
             probed = DialTarget(scheme=address.scheme, host=address.host, port=address.port)
         else:
+            decide_tls("https", self._ssl, None)  # Remote Connect is TLS-only (§2.6) [D v16 p. 13].
             probed = await resolve_remote(
                 self._http,
                 cast("str", self._remote_serial),
-                prefer_https=self._ssl is not False,
                 ssl=self._aiohttp_ssl(),
                 remote_connect_url=self._remote_connect_url,
                 clouddns_url=self._clouddns_url,
             )
             address = parse_url(f"{probed.scheme}://{probed.host}:{probed.port}")
+            decision = decide_tls(probed.scheme, self._ssl, None)
             _LOGGER.debug("the cloud service resolved the dial target")
-        api = HttpApi(self._http, probed, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep)
+        api = HttpApi(self._http, probed, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep, require_tls=decision.tls)
         probe, final_url = await api.probe_api_key()
         check_firmware_floor(probe)
         plan = plan_dial(

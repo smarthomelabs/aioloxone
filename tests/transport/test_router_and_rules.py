@@ -169,6 +169,14 @@ def test_a_redirect_is_adopted_and_its_scheme_decides() -> None:
     assert tls.host == "198-51-100-7.001122334455.dyndns.loxonecloud.com"
 
 
+@pytest.mark.parametrize(("address", "ssl"), [("https://device.invalid", None), ("device.invalid", True)])
+def test_a_plain_redirect_cannot_override_explicit_tls(address: str, *, ssl: bool | None) -> None:
+    """[P] Apply §2.3 before adopting the redirect under §2.5."""
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _plan(address, ssl, None, final_url="http://other.invalid/jdev/cfg/apiKey")
+    assert caught.value.reason == "url-choice"
+
+
 def test_the_tls_upgrade_port_is_the_https_default() -> None:
     assert tls_port_for_upgrade(1900) == 443
 
