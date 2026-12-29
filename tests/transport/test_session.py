@@ -546,6 +546,21 @@ async def test_a_secured_command_succeeds_and_hides_its_code(
     assert fake.config.visu_code not in repr(result)
 
 
+async def test_no_command_argument_reaches_the_debug_log(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """auth §9.1, §4.3: the send line carries neither the user, nor the client identity, nor free text."""
+    caplog.set_level(logging.DEBUG, logger="aioloxone")
+    fake = await fake_factory(spec_config(username="jan-peeters"))
+    client = await _connected(fake, http, clients, user="jan-peeters")
+    await client.command(Command(uuid=SWITCH_ACTION_UUID, action="alarm code 4711"))
+    lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith("sent ")]
+    assert f"sent jdev/sps/io/{SWITCH_ACTION_UUID}/*** (plain)" in lines
+    assert any("getjwt" in line for line in lines)  # the login really was logged
+    for personal in ("jan-peeters", "4711", client.client_uuid):
+        assert personal not in caplog.text
+
+
 async def test_a_wrong_visualisation_code_is_the_secured_code_error(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:

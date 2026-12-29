@@ -6,6 +6,16 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 (`A.4`) point at `docs/rework/prompts/`, and `F#<n>` / `LC-…` ids at
 `LIVE-CHECKS.md`.
 
+## Unreleased
+
+### Security
+
+- The DEBUG log no longer shows your account name, the client identity or the
+  text of a command. A sent command is logged as its route, its command word
+  and the control uuid, with `***` for every other argument. The `repr` of a
+  protocol `Send` action follows the same rule. If you read these log lines to
+  see which action was sent, note that `On` and `Off` are masked too.
+
 ## 0.3.0 - 2026-12-28
 
 ### Added
