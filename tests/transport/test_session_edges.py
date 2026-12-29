@@ -39,6 +39,7 @@ from aioloxone.testing import (
     SWITCH_STATE_UUID,
     FakeMiniserver,
     Fault,
+    default_structure,
 )
 from aioloxone.testing.encoding import encode_daytimer_table, encode_header, encode_weather_table
 from aioloxone.transport import session as session_module
@@ -210,6 +211,34 @@ async def test_daytimer_and_weather_tables_are_delivered_never_waited_for(
         await client._on_frame(body)
     await eventually(lambda: len(events) == 2)  # delivery runs in the dispatcher (transport §4.4.1)
     assert [type(event) for event in events] == [DaytimerEvent, WeatherEvent]
+
+
+async def test_a_daytimer_or_weather_record_of_a_credential_is_dropped(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Contract ordering guarantee 5 covers event payloads: such a record goes, its neighbour stays."""
+    reader, code = "c0ffee30-0001-0002-0304050607080901", "c0ffee31-0001-0002-0304050607080902"
+    structure = default_structure()
+    structure["controls"][reader] = {"name": "Reader", "type": "NfcCodeTouch", "states": {"lastcode": code.upper()}}
+    fake = await fake_factory(spec_config(structure=structure))
+    client = await _connected(fake, http, clients)
+    events: list[Any] = []
+    client.subscribe_events(events.append)
+    timer = DaytimerEntry(mode=1, from_minutes=0, to_minutes=60, need_activate=0, value=135790.0)
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    both = (code, DAYTIMER_UUID)
+    daytimer = encode_daytimer_table(
+        [DaytimerTableEntry(uuid=uuid, default_value=135790.0, timers=(timer,)) for uuid in both]
+    )
+    weather = encode_weather_table([WeatherTableEntry(uuid=uuid, last_update=moment, forecasts=()) for uuid in both])
+    for kind, body in ((MessageType.DAYTIMER_TABLE, daytimer), (MessageType.WEATHER_TABLE, weather)):
+        await client._on_frame(encode_header(kind, body))
+        await client._on_frame(body)
+    await client._barrier()
+    assert [(type(event), event.uuid) for event in events] == [
+        (DaytimerEvent, DAYTIMER_UUID),
+        (WeatherEvent, DAYTIMER_UUID),
+    ]
 
 
 async def test_stray_frames_are_diagnosed_never_fatal(

@@ -57,6 +57,7 @@ from aioloxone.contract import (
     CommandResult,
     ConnectionChanged,
     ConnectionState,
+    DaytimerEvent,
     SessionEvent,
     SessionStats,
     Snapshot,
@@ -69,6 +70,7 @@ from aioloxone.contract import (
     TokenData,
     Unsubscribe,
     VerifySpec,
+    WeatherEvent,
 )
 from aioloxone.errors import (
     ErrorReason,
@@ -2043,9 +2045,14 @@ class MiniserverClient:
                 if self._delivering:
                     await self._emit(replace(cast("TextStateEvent", event), text=cast("str", applied.value)))
             return
+        # These records have no redacted form, so a credential's record is dropped
+        # (contract ordering guarantee 5); the rest of its table is delivered.
+        credentials = self._structure.index.credential_state_uuids if self._structure is not None else frozenset()
         if self._delivering:
             for event in events:
-                await self._emit(cast("SessionEvent", event))
+                record = cast("DaytimerEvent | WeatherEvent", event)
+                if record.uuid.lower() not in credentials:
+                    await self._emit(record)
 
     def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
         """Record a table that completed after ``enablebinstatusupdate`` was sent (transport §3.5).
