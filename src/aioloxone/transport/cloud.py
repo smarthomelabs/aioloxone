@@ -27,6 +27,8 @@ import aiohttp
 
 from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.redaction import hidden_repr
+from aioloxone.transport import tuning
+from aioloxone.transport.body import _decode_text, _read_bounded
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -410,7 +412,8 @@ async def _get(
         allow_redirects=redirects,
         timeout=aiohttp.ClientTimeout(total=request_timeout),
     ) as response:
-        return response.status, await response.text(), response.headers.get("Location")
+        body = await _read_bounded(response, tuning.MAX_FETCH_BYTES)
+        return response.status, _decode_text(response, body), response.headers.get("Location")
 
 
 def _json_object(text: str) -> Mapping[str, Any] | None:

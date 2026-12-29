@@ -86,6 +86,7 @@ from aioloxone.protocol.commands import percent_encode_credential
 from aioloxone.protocol.crypto import HashAlg
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
 from aioloxone.transport import tuning
+from aioloxone.transport.body import _decode_text, _read_bounded
 from aioloxone.transport.cloud import DialTarget, http_url
 from aioloxone.transport.http import http_error
 
@@ -121,11 +122,6 @@ _KNOWN_ROUTES: Final[frozenset[str]] = frozenset({"jdev", "dev", "camimage", "da
 #: (protocol §6.8): the diagnostics read [O **LC-L.1-1**].
 _KNOWN_CONTROLS: Final[frozenset[str]] = frozenset({_SYS_INFO_PATH, "dev/sys/info"})
 
-#: The streaming read's piece size — bound-checked after every piece (§5.7).
-_READ_CHUNK: Final[int] = 64 * 1024
-#: How much of a non-200 body is ever read: enough to recognise the HTML error
-#: page of §3.6; the rest of an error reply is never waited for or accumulated.
-_ERROR_BODY_PREFIX: Final[int] = 64 * 1024
 #: The fallback charset: of a reply that declares none, and of one that names a
 #: codec this machine does not have — the default the unbounded decode path used
 #: before this reader was bounded (aiohttp's fallback for this route).
@@ -326,7 +322,8 @@ async def _get(
             allow_redirects=False,
             raise_for_status=False,  # a caller session may set it; the status table decides (review r2-2)
         ) as response:
-            text = await response.text(errors="replace")
+            body = await _read_bounded(response, tuning.MAX_FETCH_BYTES)
+            text = _decode_text(response, body)
             if response.status != _CODE_OK:
                 html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
                 raise http_error(response.status, html_404=html_404)
@@ -445,25 +442,13 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
             raise_for_status=False,  # a caller session may set it; the status table decides (review r2-2)
         ) as response:
             content_type = response.headers.get("Content-Type", "")
+            body = await _read_bounded(response, max_bytes, progress=lambda count: setattr(progress, "count", count))
             if response.status != _CODE_OK:
                 # Only the head of an error body is read — a 64 MiB error page is
-                # real (review F3); :data:`_ERROR_BODY_PREFIX` is enough to spot
-                # the §3.6 HTML error page, and the rest is never accumulated.
-                head = await response.content.read(_ERROR_BODY_PREFIX)
-                text = head.decode(_reply_charset(response.charset), errors="replace")
+                # real (review F3); the rest is never accumulated.
+                text = body.decode(_reply_charset(response.charset), errors="replace")
                 html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
                 raise http_error(response.status, html_404=html_404)
-            declared = response.content_length
-            if declared is not None and declared > max_bytes:
-                progress.count = declared
-                raise _oversize()
-            buf = bytearray()  # read() returns one buffered chunk — accumulate until EOF
-            async for chunk in response.content.iter_chunked(_READ_CHUNK):
-                buf += chunk
-                progress.count = len(buf)
-                if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
-                    raise _oversize()
-            body = bytes(buf)
             charset = _reply_charset(response.charset)
             return body, content_type, charset
     except TimeoutError:

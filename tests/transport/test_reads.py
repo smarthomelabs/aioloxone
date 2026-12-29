@@ -37,7 +37,7 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
-from aioloxone.transport import reads
+from aioloxone.transport import reads, tuning
 from aioloxone.transport.cloud import DialTarget
 
 if TYPE_CHECKING:
@@ -790,6 +790,19 @@ async def test_a_refused_getkey_ll_code_maps_through_the_error_table(
     target: DialTarget = await serve(app)
     with pytest.raises(LoxoneInvalidCredentialsError):
         await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_getkey_metadata_body_over_the_limit_is_refused(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] The preliminary one-time-key GET is bounded too."""
+    monkeypatch.setattr(tuning, "MAX_FETCH_BYTES", 16)
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply(_KEY + "x" * 100)))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.reason == "oversize-body"
 
 
 async def test_a_refused_getkey_http_status_maps_through_the_error_table(

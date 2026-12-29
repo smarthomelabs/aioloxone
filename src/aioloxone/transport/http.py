@@ -44,6 +44,7 @@ from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_htm
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
+from aioloxone.transport.body import _decode_text, _read_bounded
 from aioloxone.transport.cloud import (
     REDIRECT_STATUSES,
     DialTarget,
@@ -347,7 +348,8 @@ class HttpApi:
                 async with self._session.get(url, ssl=self._ssl, timeout=timeout, allow_redirects=False) as response:
                     location = response.headers.get("Location") or response.headers.get("URI")
                     if response.status not in REDIRECT_STATUSES or not location:
-                        return response.status, await response.text(errors="replace"), str(response.url)
+                        body = await _read_bounded(response, tuning.MAX_FETCH_BYTES)
+                        return response.status, _decode_text(response, body), str(response.url)
                     base = str(response.url)
                     url = _redirect_url(
                         base, location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain

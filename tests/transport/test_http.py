@@ -19,6 +19,7 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
+from aioloxone.transport import tuning
 from aioloxone.transport.cloud import http_url
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
@@ -271,6 +272,19 @@ async def test_the_public_key_is_returned_verbatim(serve: Any, http: aiohttp.Cli
     app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "KEY")))
     api = await _api(serve, http, app)
     assert await api.get_public_key() == "KEY"
+
+
+async def test_a_bootstrap_metadata_body_over_the_limit_is_refused(
+    serve: Any, http: aiohttp.ClientSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] The metadata read is bounded before its body is buffered."""
+    monkeypatch.setattr(tuning, "MAX_FETCH_BYTES", 16)
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "K" * 100)))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneProtocolError) as caught:
+        await api.get_public_key()
+    assert caught.value.reason == "oversize-body"
 
 
 async def test_an_empty_public_key_is_refused(serve: Any, http: aiohttp.ClientSession) -> None:

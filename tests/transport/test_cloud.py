@@ -14,9 +14,11 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from aioloxone.errors import LoxoneConnectionError
+from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError
+from aioloxone.transport import tuning
 from aioloxone.transport.cloud import (
     DialTarget,
+    _get,
     clouddns_target,
     dyndns_hostname,
     http_url,
@@ -122,6 +124,23 @@ async def test_a_non_json_clouddns_answer_is_a_status_refusal(
     with pytest.raises(LoxoneConnectionError) as caught:
         await _resolve(http, base)
     assert caught.value.reason == "remote-status-404"
+
+
+async def test_a_cloud_metadata_body_over_the_limit_is_refused(
+    http: aiohttp.ClientSession, serve: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] Remote Connect metadata uses the same bounded reader as bootstrap GETs."""
+    monkeypatch.setattr(tuning, "MAX_FETCH_BYTES", 16)
+    app = web.Application()
+
+    async def metadata(_request: web.Request) -> web.Response:
+        return web.Response(text=json.dumps({"url": "https://198.51.100.7:12345", "padding": "x" * 100}))
+
+    app.router.add_get("/metadata", metadata)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as caught:
+        await _get(http, http_url(target, "metadata"), ssl=False, request_timeout=1.0, redirects=False)
+    assert caught.value.reason == "oversize-body"
 
 
 async def test_an_unreachable_service_is_a_connection_error(http: aiohttp.ClientSession) -> None:

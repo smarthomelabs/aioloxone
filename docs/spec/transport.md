@@ -1043,7 +1043,9 @@ retries it (§7.2) [O — the same reader; P.7b review item 5]. A close
 **1009 the Miniserver sends** arrives as a close frame instead: it is
 the Miniserver's close, reported as `LoxoneConnectionError` with
 `close_code=1009` and §7.4's close-1009 row, the code on the flip. No
-truncation, never a stop.
+truncation, never a stop. The sans-I/O decoder applies the same ceiling to a
+**declared logical body** and to the **accumulated body across websocket
+messages**, refusing it before buffering with `LoxoneProtocolError(reason="oversize-message")` [P].
 
 ## 7. Reconnection, back-off and the close-code policy
 

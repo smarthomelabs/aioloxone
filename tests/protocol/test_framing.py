@@ -64,6 +64,7 @@ ALLOWED_REASONS = {
     "header-identifier",
     "body-without-header",
     "body-overrun",
+    "oversize-message",
 }
 
 _DOUBLE = Struct("<d")
@@ -234,6 +235,32 @@ def test_header_of_the_wrong_length_raises(data: bytes) -> None:
 def test_reserved_byte_is_never_validated() -> None:
     """§2.1 [D + P]: ``cReserved`` is unused and must not be checked."""
     assert parse_header(bytes([IDENTIFIER_BYTE, 6, 0x00, 0xFF]) + (0).to_bytes(4, "little")).length == 0
+
+
+def test_a_declared_body_over_the_client_limit_is_refused_before_buffering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[P] A logical body cannot grow past the websocket message ceiling."""
+    monkeypatch.setattr("aioloxone.protocol.framing._MAX_MESSAGE_SIZE", 16)
+    decoder = FrameDecoder()
+    with pytest.raises(LoxoneProtocolError) as caught:
+        decoder.feed(_header(2, length=17))
+    assert caught.value.reason == "oversize-message"
+    assert _state_of(decoder) is FrameState.AWAIT_HEADER
+
+
+def test_the_cumulative_body_limit_is_checked_before_appending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[P] The ceiling applies to the accumulated body, not each websocket message."""
+    monkeypatch.setattr("aioloxone.protocol.framing._MAX_MESSAGE_SIZE", 64)
+    decoder = FrameDecoder()
+    assert decoder.feed(_header(2, length=32)) == []
+    monkeypatch.setattr("aioloxone.protocol.framing._MAX_MESSAGE_SIZE", 16)
+    assert decoder.feed(b"x" * 10) == []
+    with pytest.raises(LoxoneProtocolError) as caught:
+        decoder.feed(b"x" * 10)
+    assert caught.value.reason == "oversize-message"
 
 
 def test_decoder_starts_and_resets_to_awaiting_header() -> None:
