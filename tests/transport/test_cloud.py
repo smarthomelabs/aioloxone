@@ -208,7 +208,17 @@ def test_clouddns_without_an_address_is_a_status_refusal() -> None:
 
 def test_a_deep_cloud_json_object_is_absent() -> None:
     """[P] The cloud decoder applies the same nesting fallback as the other readers."""
-    assert _json_object("[" * 2_000 + "]" * 2_000) is None
+    prefix = '{"Code":200,"IP":"device.invalid","PortOpen":1,"extra":'
+    assert _json_object(prefix + "[]}") is not None
+    assert _json_object(prefix + "[" * 1_001 + "]" * 1_001 + "}") is None
+
+
+@pytest.mark.parametrize("port", ["9" * 4500, "65536", "0"], ids=["long", "out-of-range", "zero"])
+def test_clouddns_refuses_unusable_ports(port: str) -> None:
+    """[P] Unusable ports are address errors even beyond the decimal conversion limit."""
+    with pytest.raises(LoxoneConnectionError) as caught:
+        clouddns_target({"Code": 200, "IP": f"device.invalid:{port}", "PortOpen": 1}, prefer_https=False)
+    assert caught.value.reason == "url-host"
 
 
 def test_prefer_https_without_an_https_pair_uses_the_plain_pair() -> None:

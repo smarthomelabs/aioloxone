@@ -420,8 +420,8 @@ class FrameDecoder:
                 ``header-identifier`` for a header that does not parse;
                 ``body-without-header`` for a binary message that can be neither
                 a header nor body data; ``body-overrun`` when collected bytes
-                pass the declared length. §10.2: nothing else is ever raised
-                here.
+                pass the declared length, or ``oversize-message`` when the declared
+                or cumulative body exceeds the client limit (§10.2) [P].
         """
         if isinstance(frame, str):
             pending = self._pending

@@ -2323,6 +2323,22 @@ def test_the_token_record_persists_what_the_contract_needs_and_no_more() -> None
     assert back.unsecure_password is True  # the weak-password warning survives restart
 
 
+def test_a_grant_without_rights_keeps_the_field_absent() -> None:
+    """[P] §9.2 stores no guessed rights on a grant or its later check."""
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    rig.reply("getjwt", value={"token": FAKE_TOKEN_TEXT, "validUntil": _to_2009(BASE + TOKEN_LIFETIME)})
+    assert rig.held_token().to_data().token_rights is None
+    rig.check()
+    rig.reply("getkey")
+    rig.reply("checktoken", value={"tokenRights": 0})
+    assert rig.held_token().to_data().token_rights == 0
+    assert rig.held_token().valid_until == BASE + TOKEN_LIFETIME
+    assert rig.machine.next_refresh == rig.now + auth.TOKEN_REFRESH_MIN_DELAY
+
+
 def test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag() -> None:
     """§9.2 with §4.1: a record with no rights and no warning reloads as both.
 

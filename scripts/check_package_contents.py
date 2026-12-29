@@ -16,7 +16,7 @@ It reads the built artefacts (``uv build``) and rejects an archive that carries:
     user: the rework paperwork, the provenance evidence, the owner patches, the
     agent configuration, the guards, the CI workflows, the imported ``legacy/``
     history, the gate's own corpus under ``tests/provenance/golden`` and the
-    real-house recordings under ``tests/corpus`` (finding L-M10).
+    retired recording path under ``tests/corpus`` (finding L-M10).
 ``FORBIDDEN_TERMS``
     A name the citation lint treats as a *path* hit (``scripts/provenance/
     citations.py``: "a file or directory whose own name contains a term … is a
@@ -66,8 +66,8 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "scripts/guard",
     "legacy",
     "tests/provenance/golden",
-    # Finding L-M10: a real-house recording stays in the repository (rule 9)
-    # but never ships; its value table places the house.
+    # Keep the retired path blocked (L-M10). Existing evidence is immutable.
+    # All new hardware recordings stay outside the repository (rule 9).
     "tests/corpus/house-2026-11-11",
     # Recorded fixtures are immutable evidence, never package content (rule 9).
     "tests/fixtures/recorded",
@@ -170,17 +170,20 @@ def _archive_read(archive: Path, path: str) -> bytes:
 
 def corpus_provenance(archive: Path) -> list[str]:
     """Return provenance offenders for every corpus entry in *archive* [P]."""
+    issues: list[str] = []
     entries: dict[str, str | None] = {}
     for path in archive_members(archive):
         parsed = _corpus_path(path)
         if parsed is None:
             continue
         prefix, entry, relative = parsed
+        if "/" in relative:
+            issues.append(f"{archive.name}: {path}: nested corpus payload")
+            continue
         key = f"{prefix}/{entry}"
         entries.setdefault(key, None)
         if relative == "meta.json":
             entries[key] = path
-    issues: list[str] = []
     for entry, meta_path in entries.items():
         if meta_path is None:
             issues.append(f"{archive.name}: {entry}: missing meta.json")

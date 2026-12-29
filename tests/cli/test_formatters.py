@@ -12,6 +12,7 @@ from aioloxone.contract import (
     ConnectionChanged,
     ConnectionState,
     StateValue,
+    StructureChanged,
     TextStateEvent,
     TokenChanged,
     TokenData,
@@ -94,6 +95,16 @@ def test_a_credential_text_event_never_shows_its_value(structure: Structure, fmt
 
     assert NFC_TAG not in line
     assert REDACTION_MARKER in line
+
+
+def test_structure_change_stays_on_one_terminal_line(structure: Structure) -> None:
+    """[P] Printable Unicode survives in text and JSON preserves the original marker."""
+    marker = "été\u0085b\u2028c"
+    event = StructureChanged(last_modified=marker)
+    line = formatters.event_line(structure, event, "text")
+    assert line.isprintable()
+    assert "été\\x85b\\u2028c" in line
+    assert json.loads(formatters.event_line(structure, event, "json"))["last_modified"] == marker
 
 
 def test_event_lines_for_text_weather_connection_and_token(structure: Structure) -> None:

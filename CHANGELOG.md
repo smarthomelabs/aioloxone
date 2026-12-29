@@ -71,24 +71,36 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests
   and the secure websocket (NEW-1).
-- Oversized metadata responses and logical frame bodies are refused before they
-  are buffered, and malformed numeric or deeply nested replies stay within the
-  typed error hierarchy.
-- Display formats and terminal text are bounded and escaped, public token
-  snapshots follow metadata-only updates, and connection tracebacks no longer
-  name the host.
-- Recording files are created exclusively with owner-only permissions, the
-  package gate requires synthetic corpus provenance, and recorder guidance
-  keeps hardware recordings local.
+- The client checks HTTP metadata against an 8 MiB limit and logical frame
+  bodies against a 64 MiB limit before adding each chunk to the buffer.
+  Probes, structure files and secured details reject JSON deeper than
+  1,000 levels. Invalid CloudDNS ports raise `url-host`.
+- Display formats longer than 256 characters show their first 256 characters
+  literally, without unit expansion or an appended unit. A width or precision
+  longer than two digits makes that conversion literal. Rendered values are
+  capped at 1,024 characters.
+- CLI text output escapes non-printable characters, including line separators
+  in structure changes. Connection tracebacks no longer name the host.
+- The recorder requests owner-only access when creating files and leaves
+  existing files intact on a collision. Keep hardware recordings outside the
+  repository. The release gate rejects nested corpus payloads and requires
+  synthetic provenance in both archives.
 
 ### Fixed
 
+- Token snapshots now reflect metadata-only replies. Missing rights remain
+  `None` and an omitted expiry preserves the stored value. Explicit zero
+  updates either field. A boolean `tokenRights` falls back to zero and a
+  boolean `validUntil` means an unknown lifetime.
 - When a probe offers an automatic TLS upgrade on unsupported firmware,
   the session reports `firmware-below-floor` before asking for a serial.
   A configured identity mismatch still takes precedence.
 
 ### Breaking / migration
 
+- **Breaking.** If you use `protocol.auth.Token.rights` directly, check for
+  `None` before comparing permissions. This distinguishes missing rights from
+  an explicit zero.
 - Pass `expected_serial=` from trusted configuration to `MiniserverClient`
   and `probe()` for direct connections by IP. `ApiKeyInfo.check_serial()` and
   the TLS hostname builder ignore colons and ASCII case. A mismatch raises

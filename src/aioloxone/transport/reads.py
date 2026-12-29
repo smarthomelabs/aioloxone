@@ -24,12 +24,10 @@ read, carrying the *route word* (the leading path segment, the identifying
 segments dropped), the refusal word and the byte count — at DEBUG, since the
 failure is raised to the caller — never a URL. A successful read logs nothing.
 
-The body of a file is refused **before it is read** when it exceeds
-``MAX_FETCH_BYTES`` (transport §5.7, §6.4): a declared ``Content-Length`` over
-the bound is refused outright, and a missing or lying length is caught while
-the body is accumulated piece by piece to EOF — one ``read()`` returns only
-what is buffered — both as ``LoxoneProtocolError`` with reason
-``oversize-body`` (the CG-G10-8 refusal-word table). A non-200 reply is read only
+The reader checks ``MAX_FETCH_BYTES`` (transport §5.7, §6.4) against the
+declared ``Content-Length`` before reading and the cumulative size before
+appending each chunk. Either refusal raises ``LoxoneProtocolError`` with
+reason ``oversize-body`` (the CG-G10-8 refusal-word table). A non-200 reply is read only
 as far as the head of its body — enough to spot the §3.6 HTML error page — so an
 error body of any size is never waited for or accumulated either.
 
@@ -189,16 +187,6 @@ def _checked_path(path: str) -> None:
     if outside_domain:
         message = "the device file path cannot ride the token form"
         raise LoxoneArgumentError(message, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
-
-
-def _oversize() -> LoxoneProtocolError:
-    """Refuse a body over the read's bound before the caller sees it (§5.7).
-
-    The bound is the caller's: ``MAX_FETCH_BYTES`` for the file family,
-    ``MAX_SYS_INFO_BYTES`` for ``sys_info`` (``controls/system.md`` §1).
-    """
-    message = "the device reply is larger than the read limit"
-    return _request_error(message, reason=ErrorReason.OVERSIZE_BODY)
 
 
 def _ll_refusal(body: bytes) -> LLResponse | None:

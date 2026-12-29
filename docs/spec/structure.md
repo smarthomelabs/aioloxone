@@ -87,11 +87,12 @@ once"): consumers never handle raw dictionaries afterwards.
   object is dropped; a string-typed field carrying the wrong JSON type
   falls back to its default (`""` for text, `0`/absent for integers where a
   default is stated below). Same premise as SR-1.3 plus the rework rule
-  that a bad document must never take a consumer down "[contract]". The one
-  fatal case: the document as a whole is not a JSON object (undecodable
-  text or a JSON array/atom) — that is an unsupported-document error naming
-  the structure file as the feature "[contract]", because there is nothing
-  to model.
+  that a bad document must never take a consumer down "[contract]".
+  [P] The whole document must decode to a JSON object. Both text and
+  pre-decoded mappings have a maximum depth of 1,000, counting the root
+  as zero and each child as one level deeper. A non-object, undecodable
+  input, excessive depth or parser recursion failure raises
+  `LoxoneUnsupportedError` naming the structure file.
 - **SR-1.5 [policy]** The model is read-only and never mutates its input.
   Every mapping the model exposes is read-only; collections copied at
   parse time where the model writes into its own shape. The input object,
@@ -916,8 +917,10 @@ like C and prints `7` — awk matches C and is what the rule follows.
 Commands in `docs/rework/reports/WP-F.9.md`.
 
 **Display budgets [P]:** a format longer than 256 characters is treated as
-literal text and truncated to that length. A conversion width or precision
-with more than two digits is not a specifier and therefore has no value slot.
+literal text and truncated to that length. Parsing, unit cleaning and
+rendering return the same prefix unchanged, including whitespace, tokens,
+percent signs and degree signs. No unit is appended. A conversion width
+or precision with more than two digits makes that conversion literal.
 Rendered output is truncated to 1,024 characters. These limits bound the
 consumer-facing display path without changing the wire format [P].
 

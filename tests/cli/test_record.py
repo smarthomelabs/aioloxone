@@ -14,6 +14,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
 import stat
 import threading
@@ -176,6 +177,7 @@ def _empty_recording() -> record.Recording:
     return record.Recording(meta={}, structure={}, frames=[], report={}, dropped={})
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
 def test_write_entry_uses_owner_only_files(tmp_path: Path) -> None:
     """[P] The destination and every payload are private to their owner."""
     out = tmp_path / "entry"
@@ -183,6 +185,55 @@ def test_write_entry_uses_owner_only_files(tmp_path: Path) -> None:
     assert stat.S_IMODE(out.stat().st_mode) == 0o700
     for name in ("meta.json", "structure.json", "frames.jsonl"):
         assert stat.S_IMODE((out / name).stat().st_mode) == 0o600
+    assert not (out / ".recording").exists()
+
+
+def test_write_entry_preserves_competing_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] A failed exclusive open gives the recorder no ownership of the marker."""
+    out = tmp_path / "entry"
+    marker = out / "meta.json"
+    original_open = os.open
+
+    def collide(path: Path, flags: int, mode: int) -> int:
+        if path == marker:
+            marker.write_bytes(b"other writer")
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", collide)
+    with pytest.raises(FileExistsError):
+        record.write_entry(_empty_recording(), out)
+    assert marker.read_bytes() == b"other writer"
+
+
+def test_write_entry_removes_its_failed_metadata(tmp_path: Path) -> None:
+    """[P] An encoding failure after exclusive creation leaves no completion marker."""
+    out = tmp_path / "entry"
+    recording = _empty_recording()
+    recording.meta["notes"] = "\ud800"
+    with pytest.raises(UnicodeEncodeError):
+        record.write_entry(recording, out)
+    assert (out / "frames.jsonl").exists()
+    assert not (out / "meta.json").exists()
+
+
+def test_write_entry_without_fchmod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] Exclusive creation requests private permissions even without fchmod."""
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    original_open = os.open
+    modes: list[int] = []
+
+    def observe_open(path: Path, flags: int, mode: int) -> int:
+        assert flags & os.O_EXCL
+        modes.append(mode)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", observe_open)
+    out = tmp_path / "entry"
+    paths = record.write_entry(_empty_recording(), out)
+    assert modes == [0o600] * 3
+    assert all(path.is_file() for path in paths)
+    if os.name == "posix":
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in paths)
     assert not (out / ".recording").exists()
 
 

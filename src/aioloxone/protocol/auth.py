@@ -219,8 +219,9 @@ class Token:
     """A token this client holds, with the fields the protocol needs (§4.1, §9.2).
 
     ``token``, ``valid_until``, ``hash_alg``, ``unsecure_password`` and
-    ``rights`` are the persisted record (§9.2). ``key`` is the exchange key the
-    token was last acquired or refreshed with: stored as diagnostic metadata and
+    ``rights`` are the persisted record (§9.2). Absent rights stay ``None`` [P].
+    ``key`` is the exchange key used for the last acquisition or refresh.
+    It is stored as diagnostic metadata and
     **read by no rule** (T-28 retired the age gate that read it), never persisted
     (``TokenData`` carries no key field), and marked ``repr=False`` so it cannot
     reach a log (§9.1).
@@ -229,7 +230,7 @@ class Token:
     token: str = field(repr=False)
     key: str = field(repr=False, default="")
     valid_until: datetime
-    rights: int = 0
+    rights: int | None = None
     unsecure_password: bool = False
     hash_alg: HashAlg = HashAlg.SHA1
 
@@ -264,7 +265,7 @@ class Token:
         return cls(
             token=data.token,
             valid_until=loxone_time_from_2009_epoch(data.valid_until),
-            rights=data.token_rights or 0,
+            rights=data.token_rights,
             unsecure_password=data.unsecure_password,
             hash_alg=HashAlg.parse(data.hash_alg),
         )
@@ -898,7 +899,11 @@ class AuthMachine:
             self._schedule_refresh(now)
             return self._enter_authenticated(self._renew_from_reply(value, word=word))
         self._store_reply_fields(value, now=now)
-        self._schedule_refresh(now)
+        if "validUntil" in value:
+            self._schedule_refresh(now)
+        else:
+            # Keep the stored expiry (§4.5) and the unknown-lifespan delay (§4.6) [P].
+            self._next_refresh = now + TOKEN_REFRESH_MIN_DELAY
         if renewing:
             self._surface_weak_password()
         return self._enter_authenticated(self._renew_from_reply(value, word=word))
@@ -1196,7 +1201,7 @@ class AuthMachine:
         self._token = Token(
             token=token.token,
             key=token.key,
-            valid_until=_loxone_instant(value.get("validUntil"), now),
+            valid_until=_loxone_instant(value["validUntil"], now) if "validUntil" in value else token.valid_until,
             rights=token.rights if rights is None else _as_int(rights),
             unsecure_password=token.unsecure_password if unsecure is None else bool(unsecure),
             hash_alg=token.hash_alg,
@@ -1215,7 +1220,7 @@ class AuthMachine:
             token=str(value["token"]),
             key="" if not isinstance(key, str) else key,
             valid_until=_loxone_instant(value.get("validUntil"), now),
-            rights=(previous.rights if previous is not None else 0) if rights is None else _as_int(rights),
+            rights=(previous.rights if previous is not None else None) if rights is None else _as_int(rights),
             unsecure_password=bool(unsecure),
             hash_alg=hash_alg,
         )

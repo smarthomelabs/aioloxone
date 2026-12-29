@@ -227,6 +227,9 @@ step a pure URL decision plus one HTTP GET through the injected session
      the resolver **splits** them; bracketed IPv6 (`[2001:db8::1]:443`)
      splits at the colon after the closing bracket [P — mechanical
      consequence of the two [D] statements];
+   * [P] Check a supplied port for at most five decimal digits before
+     conversion. Values outside 1–65,535 and malformed port strings raise
+     `LoxoneConnectionError` with reason `url-host`.
    * `PortOpen` and `PortOpenHTTPS` are **flags** ("indicates whether or
      not the port reported is open" [D v16 p. 12]), never port numbers.
      The scheme decision of §2.3 plus `prefer_https` (§2.5: TLS is
@@ -320,6 +323,11 @@ error `probe-reply-unparsable` carrying no reply bytes [P — the probe gates
 the whole bootstrap; guessing field values from an unparsable reply
 would pick TLS or plain at random]. A JSON `null` in an optional field
 reads as absent [P].
+
+[P] Probe values and cloud JSON objects have a maximum depth of 1,000
+(root at zero, each child one level deeper). A deeper probe fails with
+`probe-reply-unparsable` for text and decoded mappings alike. The cloud
+reader treats a document exceeding this limit as absent.
 
 Fields, and the behaviour when one is absent [R + O + P]:
 
@@ -939,7 +947,9 @@ entries — must fail a conformance test [P — auth §6.4].
 5.4 `secured_details(uuid)` requests `jdev/sps/io/{uuid}/securedDetails`
 encrypted (auth §6.6, R4 §2.6 [D]); its result is returned as a mapping
 that is never logged, never serialised, never cached beyond the session
-(owner contract decision 1) [P].
+(owner contract decision 1) [P]. The final object read enforces §2.7's
+depth limit on decoded mappings and text, including text retained by the
+`fenc` fallback. Excessive depth raises `LoxoneProtocolError` [P].
 
 5.5 Salt rotation (auth §5.2) is a pure decision the transport calls
 at exactly one point — just before building an encrypted command — and
@@ -962,6 +972,14 @@ E-92; each row cites its own gate item in
 `docs/spec/contract-pending.md`: CG-G10-4, CG-G10-13, CG-G10-11
 (carried), CG-G10-9]. Naming an operation here states its behaviour; it
 does not move a rule that belongs to another section or file.
+
+[P] Bootstrap, cloud and one-time-key HTTP metadata each have an 8 MiB
+limit (`MAX_FETCH_BYTES`), independent of the file body and `sys_info`
+limits below. For successful responses, reject an excessive declared
+length before reading. Check the cumulative size before adding each
+chunk. An exact fit is accepted. A chunk crossing the limit counts
+towards the diagnostic byte count but stays out of the buffer. Both
+refusals use `oversize-body`. For non-200 responses read at most 64 KiB.
 
 | Member | Shape | Behaviour, and who owns it |
 |---|---|---|

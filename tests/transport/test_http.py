@@ -345,5 +345,17 @@ def test_probe_required_fields(value: object) -> None:
 def test_a_deep_probe_value_is_the_typed_error() -> None:
     """[P] JSON nesting failures stay in the probe's connection-error hierarchy."""
     with pytest.raises(LoxoneConnectionError) as caught:
-        parse_probe("[" * 2_000 + "]" * 2_000)
+        parse_probe('{"snr":"s","version":"17.0","extra":' + "[" * 1_001 + "]" * 1_001 + "}")
+    assert caught.value.reason == "probe-reply-unparsable"
+
+
+def test_a_decoded_probe_obeys_the_same_depth_limit() -> None:
+    """[P] The root has depth zero, including when a caller supplies a mapping."""
+    extra: object = 0
+    for _ in range(999):
+        extra = [extra]
+    probe = {"snr": "s", "version": "17.0", "extra": extra}
+    assert parse_probe(probe).version == "17.0"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        parse_probe({**probe, "extra": [extra]})
     assert caught.value.reason == "probe-reply-unparsable"

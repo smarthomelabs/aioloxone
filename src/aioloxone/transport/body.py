@@ -39,11 +39,12 @@ async def _read_bounded(
         raise _oversize()
     body = bytearray()
     async for chunk in response.content.iter_chunked(_READ_CHUNK):
-        body += chunk
+        observed = len(body) + len(chunk)
         if progress is not None:
-            progress(len(body))
-        if len(body) > max_bytes:
+            progress(observed)
+        if observed > max_bytes:
             raise _oversize()
+        body += chunk
     return bytes(body)
 
 
@@ -57,5 +58,5 @@ def _decode_text(response: aiohttp.ClientResponse, body: bytes) -> str:
 
 
 def _oversize() -> LoxoneProtocolError:
-    """Refuse a body over the read bound without copying any of it."""
+    """Refuse a body over the read bound before appending the excess chunk."""
     return LoxoneProtocolError("the HTTP reply is larger than the read limit", reason=ErrorReason.OVERSIZE_BODY)

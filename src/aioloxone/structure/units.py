@@ -236,8 +236,7 @@ def _raw_unit(lox_format: str) -> str:
     "carries a unit" test is this text being non-empty.
     """
     if len(lox_format) > _MAX_FORMAT_LENGTH:
-        text = _TOKEN_RE.sub("", lox_format[:_MAX_FORMAT_LENGTH])
-        return text.replace("%%", "%").strip()
+        return lox_format[:_MAX_FORMAT_LENGTH]
     text = _TOKEN_RE.sub("", lox_format)
     specifier = _first_specifier(text)
     if specifier is not None:
@@ -285,7 +284,10 @@ def clean_unit(lox_format: str, temperature_unit: str = TemperatureUnit.CELSIUS)
     Returns:
         The unit text, ``""`` when the format carries none.
     """
-    return _BARE_DEGREE_RE.sub(temperature_unit, _raw_unit(lox_format))[:_MAX_OUTPUT_LENGTH]
+    raw = _raw_unit(lox_format)
+    if len(lox_format) > _MAX_FORMAT_LENGTH:
+        return raw
+    return _BARE_DEGREE_RE.sub(temperature_unit, raw)[:_MAX_OUTPUT_LENGTH]
 
 
 def temperature_unit(ms_info: MsInfo | None, lox_format: str | None) -> TemperatureUnit:
@@ -350,12 +352,12 @@ def render_value(
         temperature_unit: Text that a bare ``°`` expands to.
 
     Returns:
-        The display text.
+        The display text. A format longer than 256 characters returns
+        its literal first 256 characters without appending a unit [P].
     """
-    too_long = len(lox_format) > _MAX_FORMAT_LENGTH
-    if too_long:
-        lox_format = lox_format[:_MAX_FORMAT_LENGTH]
-    specifier, placeholder = (None, None) if too_long else _first_slot(lox_format)
+    if len(lox_format) > _MAX_FORMAT_LENGTH:
+        return lox_format[:_MAX_FORMAT_LENGTH]
+    specifier, placeholder = _first_slot(lox_format)
     kind = _slot_kind(specifier, placeholder)
     precision = _slot_precision(specifier, placeholder)
     if specifier is not None:

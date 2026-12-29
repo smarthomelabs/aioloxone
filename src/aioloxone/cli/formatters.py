@@ -160,7 +160,7 @@ def event_line(structure: Structure, event: SessionEvent, fmt: OutputFormat) -> 
         payload.pop("uuid", None)
         detail = payload.get("text") if isinstance(event, TextStateEvent) else json.dumps(payload, ensure_ascii=False)
         return f"{kind}  {label} = {_display_text(detail)}"
-    return f"{kind}  {json.dumps(payload, ensure_ascii=False)}"
+    return f"{kind}  {_display_text(json.dumps(payload, ensure_ascii=False))}"
 
 
 @dataclass(frozen=True, slots=True)

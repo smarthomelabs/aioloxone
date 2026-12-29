@@ -125,10 +125,9 @@ def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure:
         indexes built.
 
     Raises:
-        LoxoneUnsupportedError: The document as a whole is not a JSON object —
-            undecodable text, or a JSON array or atom.  That is the one fatal
-            case, because there is nothing to model (SR-1.4); every other
-            defect degrades to a default.
+        LoxoneUnsupportedError: The document cannot be decoded as a JSON
+            object, exceeds depth 1,000 (root at zero), or exhausts the
+            parser's recursion limit (SR-1.4) [P].
     """
     document = _load_document(data)
     lookup = _Lookup(rooms=_rooms(_section(document, "rooms")), categories=_categories(_section(document, "cats")))

@@ -83,6 +83,11 @@ aioloxone record --host <miniserver> --port <port> --username <user> \
     --duration 600 --out <outside-repository>/<entry-name>
 ```
 
+Choose a private destination. The recorder creates each payload exclusively
+with mode `0600` and writes `meta.json` last. On platforms without
+`fchmod`, access also depends on the directory's permissions. If a file
+already exists, recording stops and leaves that file intact.
+
 The recorder connects read-only, keeps the event stream from
 `enablebinstatusupdate` on, and writes `meta.json`, `structure.json` and
 `frames.jsonl` (`docs/corpus.md`). Nothing raw touches the disk:

@@ -69,7 +69,7 @@ CLOUDDNS_URL: Final[str] = "https://dns.loxonecloud.com"
 _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
 _TLS_SCHEMES: Final[frozenset[str]] = frozenset({"https", "wss"})
 _SCHEME_PREFIX: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_DECIMAL: Final = re.compile(r"^\d+$")
+_MAX_PORT: Final = 65535
 _HOST_FORM_FORBIDDEN: Final = re.compile(r"[\s/\[\]]")
 _CODE_OK: Final[int] = 200
 #: HTTP redirects recognised during resolution and bootstrap (§2.5-§2.6) [P].
@@ -308,10 +308,14 @@ def split_host_port(text: str, default_port: int) -> tuple[str, int]:
         host, port_text = value, ""
     else:
         host, _, port_text = value.rpartition(":") if ":" in value else (value, "", "")
-    if not host or (port_text and not _DECIMAL.match(port_text)):
+    if not host or (port_text and (len(port_text) > len(str(_MAX_PORT)) or not port_text.isdecimal())):
         message = "the cloud service answered an unusable address"
         raise _configuration(message, reason=ErrorReason.URL_HOST)
-    return host, int(port_text) if port_text else default_port
+    port = int(port_text) if port_text else default_port
+    if not 1 <= port <= _MAX_PORT:
+        message = "the cloud service answered an unusable port"
+        raise _configuration(message, reason=ErrorReason.URL_HOST)
+    return host, port
 
 
 def _remote_status(status: int) -> LoxoneConnectionError:

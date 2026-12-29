@@ -188,14 +188,10 @@ def parse_probe(value: object) -> ApiKeyInfo:
 
     Raises:
         LoxoneConnectionError: ``reason="probe-reply-unparsable"`` when the
-            value is not a key/value mapping after the swap, or lacks ``snr``
-            or ``version``.
+            value exceeds the nesting budget, is not a mapping after the
+            swap, or lacks ``snr`` or ``version``.
     """
-    document: object = value
-    if isinstance(value, str):
-        document = parse_json_text(_UNESCAPED_QUOTE.sub('"', value))
-        if document is None:
-            raise _probe_unparsable()
+    document = parse_json_text(_UNESCAPED_QUOTE.sub('"', value) if isinstance(value, str) else value)
     if not isinstance(document, Mapping):
         raise _probe_unparsable()
     serial = document.get("snr")

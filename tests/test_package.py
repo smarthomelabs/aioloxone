@@ -260,11 +260,8 @@ def test_content_gate_terms_are_the_citation_lint_terms() -> None:
     assert _contents().FORBIDDEN_TERMS == _citations().TERMS
 
 
-def _write_gate_archives(dist: Path, corpus_file: str, meta: bytes | None) -> None:
+def _write_gate_archives(dist: Path, files: dict[str, bytes]) -> None:
     """Write the smallest archives that exercise the provenance gate."""
-    files = {corpus_file: b"{}\n"}
-    if meta is not None:
-        files[f"{corpus_file.rsplit('/', 1)[0]}/meta.json"] = meta
     sdist = dist / "aioloxone-0.0.0.tar.gz"
     with tarfile.open(sdist, "w:gz") as archive:
         for path, data in files.items():
@@ -273,7 +270,8 @@ def _write_gate_archives(dist: Path, corpus_file: str, meta: bytes | None) -> No
             archive.addfile(member, io.BytesIO(data))
     wheel = dist / "aioloxone-0.0.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr("aioloxone/__init__.py", b"")
+        for path, data in files.items():
+            archive.writestr(path, data)
 
 
 @pytest.mark.parametrize(
@@ -291,20 +289,45 @@ def test_package_gate_requires_synthetic_corpus_provenance(
 ) -> None:
     """[P] Every shipped corpus entry declares synthetic provenance in the archive."""
     contents = _contents()
-    _write_gate_archives(tmp_path, "tests/corpus/house-x/frames.jsonl", meta)
+    files = {"tests/corpus/house-x/frames.jsonl": b"{}"}
+    if meta is not None:
+        files["tests/corpus/house-x/meta.json"] = meta
+    _write_gate_archives(tmp_path, files)
     report = contents.check(tmp_path)
     assert bool(report.offenders) is expected
     if expected:
-        assert any("house-x" in offender for offender in report.offenders)
+        for archive in tmp_path.iterdir():
+            assert any(archive.name in item and "house-x" in item for item in report.offenders)
+
+
+def test_package_gate_rejects_nested_recording(tmp_path: Path) -> None:
+    """[P] A synthetic parent cannot vouch for a nested payload in either archive."""
+    _write_gate_archives(
+        tmp_path,
+        {
+            "tests/corpus/entry/meta.json": b'{"source":"synthetic"}',
+            "tests/corpus/entry/frames.jsonl": b"{}",
+            "tests/corpus/entry/local/meta.json": b'{"source":"recorded"}',
+            "tests/corpus/entry/local/frames.jsonl": b"{}",
+        },
+    )
+    report = _contents().check(tmp_path)
+    for archive in tmp_path.iterdir():
+        assert any(archive.name in item and "entry/local" in item for item in report.offenders)
 
 
 def test_package_gate_checks_recorded_fixture_provenance(tmp_path: Path) -> None:
-    """[P] The recorded-fixture directory is inspected inside the sdist too."""
-    contents = _contents()
-    _write_gate_archives(tmp_path, "tests/fixtures/recorded/cap-x/frames.jsonl", b'{"source":"recorded"}')
-    sdist = next(tmp_path.glob("aioloxone-*.tar.gz"))
-    issues = contents.corpus_provenance(sdist)
-    assert any("source is not synthetic" in issue for issue in issues)
+    """[P] Recorded fixtures cannot ship in either archive."""
+    _write_gate_archives(
+        tmp_path,
+        {
+            "tests/fixtures/recorded/cap-x/frames.jsonl": b"{}",
+            "tests/fixtures/recorded/cap-x/meta.json": b'{"source":"recorded"}',
+        },
+    )
+    report = _contents().check(tmp_path)
+    for archive in tmp_path.iterdir():
+        assert any(archive.name in item and "recorded/cap-x" in item for item in report.offenders)
 
 
 def test_content_gate_has_no_exception_left() -> None:

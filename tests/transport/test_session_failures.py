@@ -24,9 +24,10 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from aioloxone.contract import StateValue, TextStateEvent
+from aioloxone.contract import StateValue, TextStateEvent, TokenData
 from aioloxone.errors import (
     LoxoneConnectionError,
+    LoxoneProtocolError,
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
     LoxoneUserBlockedError,
@@ -34,11 +35,13 @@ from aioloxone.errors import (
 from aioloxone.protocol import auth as auth_module
 from aioloxone.protocol.auth import Authenticated, AuthMachine, Emit
 from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.ll import Dialect, LLResponse
 from aioloxone.structure import REDACTION, StructureIndex, parse_structure
 from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
 from aioloxone.transport import MiniserverClient
 from aioloxone.transport import session as session_module
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor
+from aioloxone.transport.rules import fenc_value
 from aioloxone.transport.websocket import WebsocketChannel
 
 from .conftest import InstantClock, ManualClock, eventually, make_client, settle, spec_config
@@ -335,11 +338,71 @@ async def test_a_value_cached_before_its_structure_is_redacted_when_the_structur
     }
 
 
-def _offline_client(http: aiohttp.ClientSession) -> MiniserverClient:
+def _offline_client(http: aiohttp.ClientSession, *, token: TokenData | None = None) -> MiniserverClient:
     """Return a client that never connects and already applied the default structure."""
-    client = MiniserverClient(http, "http://miniserver.invalid", user="u", password="p", ssl=False)
+    client = MiniserverClient(http, "http://miniserver.invalid", user="u", password="p", ssl=False, token=token)
     client._apply_structure(parse_structure(default_structure()))
     return client
+
+
+@pytest.mark.parametrize(
+    ("fields", "rights", "expiry"),
+    [
+        ({}, None, 100),
+        ({"validUntil": 123}, None, 123),
+        ({"tokenRights": 0}, 0, 100),
+        ({"tokenRights": 4}, 4, 100),
+        ({"validUntil": 0}, None, 0),
+    ],
+)
+async def test_partial_auth_preserves_absent_metadata(
+    http: aiohttp.ClientSession, fields: dict[str, int], rights: int | None, expiry: int
+) -> None:
+    """[P] A pre-rights store gains only the fields supplied by auth §4.5."""
+    stored = TokenData(token=__name__, valid_until=100, hash_alg="SHA256")
+    client = _offline_client(http, token=stored)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    machine = client._machine = AuthMachine(user="u", password="", client_uuid=client.client_uuid)
+    machine.start(now, auth_module.Token.from_data(stored), keyexchange="jdev/sys/keyexchange/x")
+    for word in ("keyexchange", "getkey"):
+        reply = LLResponse(
+            control=f"dev/sys/{word}", code=200, value=bytes(16).hex(), dialect=Dialect.UPPER_CODE_STRING
+        )
+        machine.on_reply(reply, now)
+    actions = machine.on_reply(
+        LLResponse(control="authwithtoken", code=200, value=fields, dialect=Dialect.UPPER_CODE_OBJECT), now
+    )
+    assert actions == [Emit(event=Authenticated())]
+    await client._drive(actions)
+    assert client.token is not None
+    assert client.token_rights == rights
+    assert client.token.token_rights == rights
+    assert client.token.valid_until == expiry
+    assert client.token.client_uuid == client.client_uuid
+
+
+@pytest.mark.parametrize("decoded", [False, True])
+async def test_secured_details_refuses_excessive_depth(
+    http: aiohttp.ClientSession, monkeypatch: pytest.MonkeyPatch, *, decoded: bool
+) -> None:
+    """[P] Decryption fallback cannot bypass the depth bound at the final object read."""
+    client = _offline_client(http)
+    text = '{"extra":' + "[" * 1002 + "]" * 1002 + "}"
+    value = fenc_value(text)
+    if decoded:
+        extra: object = []
+        for _ in range(1001):
+            extra = [extra]
+        value = {"extra": extra}
+
+    async def answer(command: str, form: str) -> LLResponse:
+        assert form == "fenc"
+        dialect = Dialect.UPPER_CODE_OBJECT if decoded else Dialect.UPPER_CODE_STRING
+        return LLResponse(control=command, code=200, value=value, dialect=dialect)
+
+    monkeypatch.setattr(client, "_request", answer)
+    with pytest.raises(LoxoneProtocolError, match="securedDetails"):
+        await client.secured_details(NFC_UUID)
 
 
 def _structure_with_learning_reader() -> dict[str, Any]:

@@ -395,20 +395,11 @@ def write_entry(recording: Recording, out: Path) -> list[Path]:
     meta = out / "meta.json"
     structure = out / "structure.json"
     frames = out / "frames.jsonl"
-    try:
-        # The metadata is the completion marker: a failed payload write leaves
-        # the reservation and no complete entry behind [P].
-        _write_exclusive(structure, _dump(redact_for_disk(recording.structure), indent=1))
-        _write_exclusive(
-            frames,
-            "".join(_dump(redact_for_disk(line)) for line in recording.frames),
-        )
-        _write_exclusive(meta, _dump(redact_for_disk(recording.meta), indent=2))
-    except BaseException:
-        meta.unlink(missing_ok=True)
-        raise
-    else:
-        reservation.unlink(missing_ok=True)
+    # Write the completion marker last. A failed write leaves the reservation [P].
+    _write_exclusive(structure, _dump(redact_for_disk(recording.structure), indent=1))
+    _write_exclusive(frames, "".join(_dump(redact_for_disk(line)) for line in recording.frames))
+    _write_exclusive(meta, _dump(redact_for_disk(recording.meta), indent=2))
+    reservation.unlink(missing_ok=True)
     return [meta, structure, frames]
 
 
@@ -441,13 +432,19 @@ def _write_exclusive(path: Path, text: str) -> None:
     """Write one new payload without replacing an existing file [P]."""
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _FILE_MODE)
     try:
-        os.fchmod(descriptor, _FILE_MODE)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            descriptor = -1  # the context manager now owns the descriptor
-            stream.write(text)
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, _FILE_MODE)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                descriptor = -1  # the context manager now owns the descriptor
+                stream.write(text)
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+    except BaseException:
+        # Only a successful exclusive open above gives us a file to remove [P].
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _dump(payload: object, *, indent: int | None = None) -> str:
