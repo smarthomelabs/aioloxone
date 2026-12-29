@@ -323,11 +323,7 @@ def test_a_non_numeric_head_leaves_no_moment_and_the_next_stamp_is_never_taken()
 
 
 def test_issue_id_is_stable_and_namespaced() -> None:
-    """The same entry always yields the same id; two consumers stay apart by namespace.
-
-    system.md names this helper in its frozen list but states no shape — the R.3
-    report files that as a spec gap; this test is the only pin it has.
-    """
+    """[P] The same entry is stable within a namespace (system.md §Message Center)."""
     assert message_center_issue_id("entry-1") == message_center_issue_id("entry-1")
     assert message_center_issue_id("entry-1") != message_center_issue_id("entry-2")
     assert message_center_issue_id("entry-1", namespace="weather") != message_center_issue_id("entry-1")
@@ -346,7 +342,7 @@ def test_issue_id_is_stable_and_namespaced() -> None:
     assert caught.value.reason == "argument_out_of_range"
     # A spellable integer namespace still decodes: the digits ride along.
     numeric: Any = 123
-    assert message_center_issue_id("entry-1", namespace=numeric) == "123:entry-1"
+    assert message_center_issue_id("entry-1", namespace=numeric) == f"123:{message_center_issue_id('entry-1')}"
 
 
 def test_message_center_block_and_entries_command_vector() -> None:
@@ -634,3 +630,21 @@ def test_entry_text_fields_read_a_number_and_drop_a_container() -> None:
     assert entry.description == ""
     assert entry.description == ""  # a container is no text
     assert entry.affected_uuids == ("7",)
+
+
+@pytest.mark.parametrize("separator", ["", "-"])
+def test_issue_id_masks_hardware_before_hashing(separator: str) -> None:
+    """[P] A hardware-only difference cannot be checked against the public id (SI-2)."""
+    prefix = f"12345678-0001-0002-ffff{separator}"
+    first = prefix + "a" * 12
+    second = prefix + "b" * 12
+    issue = message_center_issue_id(first, namespace="test")
+    assert issue == message_center_issue_id(second, namespace="test")
+    assert issue != message_center_issue_id(first.replace("0001", "0003"), namespace="test")
+    namespace, suffix = issue.split(":")
+    assert namespace == "test"
+    assert len(suffix) == 64
+    assert set(suffix) <= set("0123456789abcdef")
+    assert first not in issue
+    assert "a" * 12 not in issue
+    assert "entry-1" not in message_center_issue_id("entry-1")

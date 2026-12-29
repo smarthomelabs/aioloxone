@@ -48,7 +48,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aioloxone.contract import TokenChanged, TokenData
+from aioloxone.contract import Command, TokenChanged, TokenData, to_jsonable
 from aioloxone.errors import (
     LoxoneAuthError,
     LoxoneConnectionError,
@@ -57,6 +57,7 @@ from aioloxone.errors import (
     LoxoneProtocolError,
     LoxoneSecuredCodeError,
     LoxoneTimeoutError,
+    LoxoneTokenError,
     LoxoneUnsupportedError,
     LoxoneUserBlockedError,
     LoxoneUserDisabledError,
@@ -83,6 +84,7 @@ from aioloxone.protocol.auth import (
 )
 from aioloxone.protocol.crypto import HashAlg
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
+from aioloxone.redaction import REDACTION_MARKER, redacted_payload
 
 # ---------------------------------------------------------------- the lane harness
 
@@ -3202,3 +3204,60 @@ def test_a_plain_close_carries_the_code_that_closed_the_socket() -> None:
         assert isinstance(first, Fail)
         assert first.error.reason == "connection-lost"
         assert first.error.close_code == code
+
+
+@pytest.mark.parametrize("word", ["authwithtoken", "checktoken", "refreshjwt"])
+@pytest.mark.parametrize("code", [401, 477])
+def test_token_only_refusal_never_starts_password_login(word: str, code: int) -> None:
+    """[P] A second 401 or a 477 ends a token-only pass (auth §4.7)."""
+    rig = Rig()
+    rig.machine = AuthMachine(user=USER, password=None)
+    if word == "authwithtoken":
+        rig.start(token=True)
+        rig.reply("keyexchange")
+    else:
+        rig.token_login()
+        rig.request_key("refresh" if word == "refreshjwt" else "check")
+    rig.reply("getkey")
+    if code == 401:
+        retry = rig.reply(word, code)
+        assert [_word(a) for a in retry if isinstance(a, Send)] == ["getkey"]
+        rig.reply("getkey")
+    (failure,) = rig.reply(word, code)
+    assert isinstance(failure, Fail)
+    assert isinstance(failure.error, LoxoneTokenError)
+    assert failure.error.reason == "token-invalid"
+    assert failure.error.code == code
+    assert rig.machine.password_logins == 0
+    assert rig.machine.token is None
+    (restart,) = rig.start(token=False)
+    assert isinstance(restart, Fail)
+    assert isinstance(restart.error, LoxoneTokenError)
+
+
+def test_command_action_is_private_but_sent_verbatim() -> None:
+    """[P] A free-text action stays on the wire and out of shared diagnostics (§9.1)."""
+    action = "synthetic/action text"
+    cmd = Command(uuid=CONTROL, action=action)
+    assert action not in repr(cmd)
+    assert redacted_payload(cmd) == {"uuid": CONTROL, "action": REDACTION_MARKER, "verify": None}
+    assert to_jsonable(cmd) == {"uuid": CONTROL, "action": action, "verify": None}
+    assert commands.io(cmd.uuid, cmd.action) == f"jdev/sps/io/{CONTROL}/{action}"
+
+
+def test_secured_action_is_private_but_sent_verbatim() -> None:
+    """[P] The secured queue releases the original action and marks both sensitive fields (§9.1)."""
+    action = "synthetic/secured text"
+    request = SecuredRequest(uuid=CONTROL, action=action, code=FAKE_VISU_CODE, created=BASE)
+    assert action not in repr(request)
+    assert redacted_payload(request) == {
+        "uuid": CONTROL,
+        "action": REDACTION_MARKER,
+        "code": REDACTION_MARKER,
+        "created": BASE.isoformat(),
+    }
+    queue = _queue()
+    queue.push(request)
+    (send,) = queue.on_visusalt(_salt_reply(), BASE)
+    assert isinstance(send, Send)
+    assert send.command.endswith(f"/{CONTROL}/{action}")

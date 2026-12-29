@@ -210,3 +210,14 @@ def test_dial_target_repr_hides_the_address() -> None:
     assert "PERSONAL" not in text
     assert "1900" not in text  # the port pins a service on a personal host: hidden, like Target's
     assert "https" in text  # the scheme is not personal: a reader still sees how it dials
+
+
+@pytest.mark.parametrize(
+    "location", ["http://device.invalid/", "//device.invalid/", "https://user@device.invalid/", "https://["]
+)
+def test_remote_redirect_requires_an_absolute_https_device_url(location: str) -> None:
+    from aioloxone.transport.cloud import remote_connect_redirect_target
+
+    with pytest.raises(LoxoneConnectionError) as caught:
+        remote_connect_redirect_target(307, location)
+    assert caught.value.reason == "url-choice"

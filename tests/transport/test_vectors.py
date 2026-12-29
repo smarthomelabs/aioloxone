@@ -57,7 +57,7 @@ def _ids(cases: list[dict[str, Any]]) -> list[str]:
 
 
 def test_url_choice_sections() -> None:
-    """[P] Row 13 covers all sources of url-choice, including direct identity (§2.6)."""
+    """[P] Row 13 covers conflicting options, redirects and invalid TLS labels (§2.6)."""
     text = (_VECTORS.parents[1] / "transport.md").read_text(encoding="utf-8")
     row = next(line for line in text.splitlines() if line.startswith("| 13 | configuration refusals"))
     sections = row.split("`url-choice`", 1)[1].split(")", 1)[0]

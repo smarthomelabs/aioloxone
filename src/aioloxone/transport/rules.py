@@ -23,6 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.protocol.ll import Dialect, LLResponse, ReplyValue
 from aioloxone.transport.cloud import DialTarget, ParsedUrl, apply_redirect_target, tls_dial_target
 from aioloxone.transport.http import ApiKeyInfo, check_firmware_floor, decide_tls
@@ -167,14 +168,13 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
             scheme is the service's, not a caller choice (§2.6).
 
     Returns:
-        The plan. A redirect compatible with §2.3 adopts the final URL's scheme, host and port
-        verbatim and its HTTPS-ness decides the dial (§2.5, [I] **F#11**);
-        otherwise :func:`aioloxone.transport.http.decide_tls` decides, and a
+        The plan. A resolved device keeps its origin (§2.5). For direct connections
+        :func:`aioloxone.transport.http.decide_tls` decides, and a
         no-choice TLS upgrade over a plain probe dials :func:`tls_port_for_upgrade`.
         The last step is always :func:`aioloxone.transport.cloud.tls_dial_target`.
 
     Raises:
-        LoxoneConnectionError: ``url-choice`` or ``tls-target-no-serial``.
+        LoxoneConnectionError: ``serial-mismatch``, ``url-choice`` or ``tls-target-no-serial``.
         LoxoneUnsupportedError: firmware below the floor after identity
             verification and before dial selection (§3.6 row 11) [P].
     """
@@ -185,8 +185,10 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
     adopted = DialTarget(scheme=adopted.scheme, host=adopted.host, port=adopted.port, cloud_domain=probed.cloud_domain)
     redirected = (adopted.scheme, adopted.host, adopted.port) != (probed.scheme, probed.host, probed.port)
     warn = False
-    if redirected or resolved:
-        # [P] A redirect cannot cancel the caller's TLS choice or a TLS-only resolution (§2.3, §2.6).
+    if redirected:
+        message = "the probe changed origin"
+        raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+    if resolved:
         decide_tls(adopted.scheme, True if probed.tls else ssl, None)
     else:
         typed = address.scheme if address.scheme_given else None

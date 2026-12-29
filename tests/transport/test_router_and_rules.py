@@ -150,7 +150,7 @@ def test_a_mismatched_serial_is_refused_without_echoing_either_value() -> None:
     expected = "different"
     with pytest.raises(LoxoneConnectionError) as caught:
         _plan("device.invalid", None, 1, serial=expected)
-    assert caught.value.reason == "url-choice"
+    assert caught.value.reason == "serial-mismatch"
     assert expected not in str(caught.value)
     assert _probe().serial not in str(caught.value)
 
@@ -172,7 +172,7 @@ def test_identity_then_firmware_before_a_tls_upgrade() -> None:
 
     with pytest.raises(LoxoneConnectionError) as mismatch:
         dial("different")
-    assert mismatch.value.reason == "url-choice"
+    assert mismatch.value.reason == "serial-mismatch"
     with pytest.raises(LoxoneUnsupportedError) as unsupported:
         dial(None)
     assert unsupported.value.reason == "firmware-below-floor"
@@ -203,15 +203,10 @@ def test_an_expired_certificate_warns_and_stays_plain() -> None:
     assert plan.target.scheme == "http"
 
 
-def test_a_redirect_is_adopted_and_its_scheme_decides() -> None:
-    target = _plan("192.0.2.10", None, 1, final_url="http://192.0.2.55:1900/jdev/cfg/apiKey")
-    assert target == DialTarget(scheme="http", host="192.0.2.55", port=1900)
-    redirected = "https://198.51.100.7:443/jdev/cfg/apiKey"
+def test_a_changed_probe_origin_cannot_be_adopted() -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
-        _plan("device.invalid", None, None, final_url=redirected)
-    assert caught.value.reason == "tls-target-no-serial"
-    tls = _plan("device.invalid", None, None, final_url=redirected, serial=_probe().serial)
-    assert tls.host == "198-51-100-7.001122334455.dyndns.loxonecloud.com"
+        _plan("device.invalid", None, 1, final_url="http://other.invalid/jdev/cfg/apiKey")
+    assert caught.value.reason == "url-choice"
 
 
 @pytest.mark.parametrize(("address", "ssl"), [("https://device.invalid", None), ("device.invalid", True)])

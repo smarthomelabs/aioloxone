@@ -1,6 +1,6 @@
 """The websocket channel, its liveness loops and the reply router (transport §4, §6).
 
-:class:`WebsocketChannel` wraps ``session.ws_connect(...)`` on the caller's
+:class:`WebsocketChannel` uses aiohttp's websocket handshake on the caller's
 injected ``aiohttp.ClientSession`` with the R7 §6 settings: no library ping
 (``heartbeat=None``) because Loxone's ``keepalive`` is the single liveness
 channel (transport §6.2, **F#10**), server pings still answered
@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, Protocol, cast
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -42,6 +42,7 @@ from aioloxone.errors import ErrorReason, LoxoneConnectionError, LoxoneProtocolE
 from aioloxone.protocol import commands
 from aioloxone.protocol.ll import LLResponse, ParsedReply
 from aioloxone.transport import tuning
+from aioloxone.transport.cloud import REDIRECT_STATUSES
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -204,11 +205,41 @@ class ReplyRouter:
 type FrameHandler = Callable[[bytes | str], Awaitable[None]]
 
 
+class _Handshake:
+    """Bind aiohttp's upgrade to one non-redirecting request [P, §2.6].
+
+    aiohttp 3.x exposes no redirect option on ws_connect. Its handshake
+    uses request(), the event loop and the websocket response factory.
+    Delegate those to the caller without changing a shared session.
+    """
+
+    def __init__(self, session: aiohttp.ClientSession) -> None:
+        self._session = session
+        self._loop = session._loop  # noqa: SLF001
+        self._ws_response_class = session._ws_response_class  # noqa: SLF001
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> aiohttp.ClientResponse:
+        """Disable automatic hops before the upgrade request leaves the session."""
+        return await self._session.request(method, url, allow_redirects=False, **kwargs)
+
+
+async def _verify_transport(ws: aiohttp.ClientWebSocketResponse, url: str) -> None:
+    """Independently verify the negotiated transport before key exchange (§2.6) [P]."""
+    if (ws.get_extra_info("ssl_object") is not None) != (urlsplit(url).scheme == "wss"):
+        # Start the close frame, then cancel at the first suspension. aiohttp
+        # closes the connection on cancellation without waiting for a reply.
+        with suppress(TimeoutError):
+            async with asyncio.timeout(0):
+                await ws.close()
+        message = "the websocket transport conflicts with the TLS choice"
+        raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+
+
 class WebsocketChannel:
     """One open websocket to the Miniserver, and its liveness loops (transport §4.1, §6).
 
     Args:
-        ws: The open websocket from ``session.ws_connect``.
+        ws: The open websocket on the injected session.
         clock: The time source of the keepalive and watchdog loops.
         keepalive_interval: Seconds between two ``keepalive`` commands.
         read_timeout: Seconds without any frame before the watchdog fires.
@@ -257,7 +288,8 @@ class WebsocketChannel:
         """
         try:
             async with asyncio.timeout(open_timeout):
-                ws = await session.ws_connect(
+                ws = await aiohttp.ClientSession._ws_connect(  # noqa: SLF001 - see _Handshake
+                    cast("aiohttp.ClientSession", _Handshake(session)),
                     url,
                     protocols=(SUBPROTOCOL,),
                     heartbeat=None,
@@ -272,20 +304,15 @@ class WebsocketChannel:
             message = "the websocket handshake timed out"
             raise LoxoneTimeoutError(message) from exc
         except aiohttp.WSServerHandshakeError as exc:
+            if exc.status in REDIRECT_STATUSES:
+                message = "the websocket upgrade cannot redirect"
+                raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE) from None
             message = "the Miniserver refused the websocket"
             raise LoxoneConnectionError(message, code=exc.status) from exc
         except aiohttp.ClientError as exc:
             message = "the websocket could not be opened"
             raise LoxoneConnectionError(message) from exc
-        # aiohttp can follow redirects during the upgrade. Check before key exchange (§2.6) [P].
-        if (ws.get_extra_info("ssl_object") is not None) != (urlsplit(url).scheme == "wss"):
-            # Start the close frame, then cancel at the first suspension. aiohttp
-            # closes the connection on cancellation without waiting for a reply.
-            with suppress(TimeoutError):
-                async with asyncio.timeout(0):
-                    await ws.close()
-            message = "the websocket transport conflicts with the TLS choice"
-            raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
+        await _verify_transport(ws, url)
         return cls(ws, clock=clock, keepalive_interval=keepalive_interval, read_timeout=read_timeout)
 
     @property

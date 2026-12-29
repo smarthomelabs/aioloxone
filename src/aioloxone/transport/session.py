@@ -49,7 +49,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Final, NoReturn, Self, cast
 
 from aioloxone import errors as _errors
 from aioloxone.contract import (
@@ -312,7 +312,7 @@ async def probe(  # noqa: PLR0913 - caller session, address, three connection op
 
     Raises:
         LoxoneConnectionError: An unreachable device, bad address, conflicting
-            choices or serial mismatch (``url-choice``), or TLS at an IP
+            choices (``url-choice``), identity mismatch (``serial-mismatch``), or TLS at an IP
             without a configured serial (``tls-target-no-serial``).
         LoxoneTimeoutError: the device did not answer inside the §3.3 budget.
         LoxoneError: the §3.6 class of an answered non-200 status, and
@@ -338,7 +338,8 @@ class MiniserverClient:
             ``async_get_clientsession(hass, verify_ssl=…)``.
         host: ``host``, ``host:port`` or a full ``http``/``https`` URL (§2.1).
         user: The Miniserver user.
-        password: The login password; it never leaves the auth machine's hash
+        password: Pass ``None`` with a stored token to disable password login (§4.7).
+            Otherwise this is the login password and it never leaves the auth machine's hash
             chain and appears in no log or ``repr``.
         ssl: ``False`` for plain, ``None`` for "no choice" (the probe decides,
             §2.3), or a caller-built ``SSLContext`` (built outside the loop).
@@ -353,8 +354,8 @@ class MiniserverClient:
             ``ssl=False`` is refused with ``url-choice`` before resolution [P].
         expected_serial: Trusted serial for a direct connection, required for
             TLS at an IP (§2.6). Every probe must match, ignoring colons
-            and ASCII case. A mismatch or combining this with ``remote_serial``
-            raises ``url-choice`` [P].
+            and ASCII case. A mismatch ends the session with ``serial-mismatch``.
+            Combining this with ``remote_serial`` raises ``url-choice`` [P].
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
         rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
         auth_failures: The caller-owned history of the transient-401 window for
@@ -376,7 +377,7 @@ class MiniserverClient:
         host: str,
         *,
         user: str,
-        password: str,
+        password: str | None,
         ssl: _ssl.SSLContext | bool | None = None,
         token: TokenData | None = None,
         client_uuid: str | None = None,
@@ -485,6 +486,37 @@ class MiniserverClient:
         # Counters of closed passes (the live channel holds the current pass's).
         self._archived = [0, 0, 0, 0]
 
+    @classmethod
+    def token_only(  # noqa: PLR0913 - the same direct and cloud options as the constructor
+        cls,
+        session: aiohttp.ClientSession,
+        host: str,
+        *,
+        user: str,
+        token: TokenData,
+        ssl: _ssl.SSLContext | bool | None = None,
+        expected_serial: str | None = None,
+        remote_serial: str | None = None,
+        client_uuid: str | None = None,
+    ) -> Self:
+        """Build a stored-token session with no password fallback [P, auth §§4.7-4.8].
+
+        Await ``connect()``, then ``kill_token()`` for best-effort revocation of
+        this client's superseded token. Always ``close()`` in a finally block.
+        An invalid token raises ``LoxoneTokenError`` from ``connect()``.
+        """
+        return cls(
+            session,
+            host,
+            user=user,
+            password=None,
+            token=token,
+            ssl=ssl,
+            expected_serial=expected_serial,
+            remote_serial=remote_serial,
+            client_uuid=client_uuid,
+        )
+
     # ------------------------------------------------------------------ contract
 
     @property
@@ -576,9 +608,10 @@ class MiniserverClient:
         """Run §3.1 up to and including the structure (transport §3.7 step 1).
 
         A ``TokenChanged`` from the login is delivered before this returns or
-        raises (owner ruling 2026-11-08, transport §3.1/§8.1); nothing else is.
+        raises (owner ruling 2026-11-08, transport §3.1/§8.1). A direct
+        identity mismatch reports CLOSED before raising [P, §2.6].
 
-        With a stored ``token``, a credentials rejection (401) is judged by the
+        With a stored ``token`` and a password, a credentials rejection (401) is judged by the
         §7.5 line the supervisor uses (owner ruling 2026-11-11): it is recorded
         in the ``auth_failures`` ledger, and below the line it raises a
         retryable :class:`~aioloxone.errors.LoxoneConnectionError` with
@@ -589,12 +622,13 @@ class MiniserverClient:
         stored token the 401 is raised at once.
 
         Raises:
-            LoxoneAuthError: credentials or the stored token were refused (with
+            LoxoneTokenError: the stored token is invalid in token-only mode [P, auth §4.7].
+            LoxoneAuthError: credentials were refused (with
                 a stored token: only past the §7.5 line); 4003, 4006 and LL 423
                 at once.
             LoxoneConnectionError: unreachable, refused, a configuration
                 refusal (``url-*``, ``probe-reply-unparsable``, ``remote-*``,
-                ``tls-target-no-serial``) raised before any auth traffic, a
+                ``tls-target-no-serial``, ``serial-mismatch``) raised before any auth traffic, a
                 session whose supervisor already ended, or a stored-token 401
                 below the §7.5 line (``code=401``).
             LoxoneUnsupportedError: an unknown route, or firmware below the floor.
@@ -848,7 +882,7 @@ class MiniserverClient:
                 (``LoxoneUserBlockedError`` for 4003, ``LoxoneUserDisabledError``
                 for 4006 / LL 423, ``LoxoneInvalidCredentialsError`` past the
                 §7.5 window — the first pass included).
-            LoxoneConnectionError: the first pass failed.
+            LoxoneConnectionError: the first pass failed or a reconnect found a different device.
             Exception: a defect in this library, unchanged (§7.2).
         """
         try:
@@ -987,7 +1021,7 @@ class MiniserverClient:
                 task.uncancel()  # a cancelled close() dropped the final delivery (§7.6 rule 4)
 
     async def kill_token(self) -> bool:
-        """Remove the token: the explicit entry-removal call (auth §4.8, transport §8.2).
+        """Request revocation on removal, after validation or on supersession (auth §4.8, transport §8.2).
 
         The whole call runs under ``_auth_lock``, the lock every auth-machine
         input takes — a pass's start, a refresh tick, the kill and its failure
@@ -999,7 +1033,7 @@ class MiniserverClient:
         constructor token not adopted yet — so no later pass presents it.
 
         ``close()`` never calls this, and the session stays supervised: a later
-        pass logs in anew with the password.
+        pass can log in anew only if a password was configured.
 
         Returns:
             ``True`` only when ``killtoken`` was sent and answered ``Code 200``
@@ -1324,7 +1358,7 @@ class MiniserverClient:
     async def _session_main(self, ready: asyncio.Future[None]) -> None:
         """Run the first pass; once ``start_updates()`` reached ``CONNECTED``, supervise (transport §7.1).
 
-        A first pass that never reaches ``CONNECTED`` ends quietly — its error
+        A first pass that never reaches ``CONNECTED`` ends without supervision — its error
         already went to ``connect()``/``start_updates()``. The outcome of the
         supervised phase (a final row's error, a defect, or ``None`` after
         :meth:`close`) is what :meth:`run` returns or raises.
@@ -1336,10 +1370,13 @@ class MiniserverClient:
             self._settle_done(None)
 
     async def _pass_or_report(self, ready: asyncio.Future[None]) -> PassEnding | None:
-        """Run the first pass; a defect already went to ``connect()``, so it only settles ``run()``."""
+        """Report a first-pass defect to subscribers once the pass reached CONNECTED [P, §7.2]."""
         try:
             return await self._pass(ready, arm=False)
-        except Exception as exc:  # noqa: BLE001 - a defect: connect() raised it already (§7.2)
+        except Exception as exc:  # noqa: BLE001 - propagate the original defect through run() (§7.2)
+            if self._pass_connected and not self._closed:
+                self._closed = True
+                await self._set_state(ConnectionState.CLOSED)
             self._settle_done(exc)
             return None
 
@@ -1349,7 +1386,7 @@ class MiniserverClient:
         outcome: BaseException | None = None
         try:
             await self._supervisor.run(ending)
-        except LoxoneError as exc:  # a final row of the policy table; AUTH_REQUIRED is out
+        except LoxoneError as exc:  # a terminal refusal, already reported to subscribers
             outcome = exc
         except Exception as exc:  # a defect propagates to run() (§7.2)
             outcome = exc
@@ -1437,6 +1474,14 @@ class MiniserverClient:
             await self._finish_pass(ready, error, defect)
         if defect is not None:
             raise defect
+        if error.reason == ErrorReason.TOKEN_INVALID:
+            # The machine already dropped the dead token under the auth lock (§4.7).
+            self._token_data = None
+        if error.reason == ErrorReason.SERIAL_MISMATCH:
+            self._closed = True
+            await self._set_state(ConnectionState.CLOSED, reason=error.reason)
+            if ready is None:
+                raise error  # Stop supervision before the network retry policy (§7.2).
         return PassEnding(error=error, connected=self._pass_connected, connected_seconds=stayed)
 
     def _refuse_if_closed(self) -> None:

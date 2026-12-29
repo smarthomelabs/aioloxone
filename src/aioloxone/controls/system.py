@@ -21,7 +21,9 @@ argument, the severity class set and the timestamp base are all open on hardware
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -371,29 +373,26 @@ def message_center_summary(entries: Iterable[MessageEntry]) -> MessageCenterSumm
     return MessageCenterSummary(counts=counts, max_severity=max_severity)
 
 
-def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
-    """Return the stable repair-issue identifier for one Message Center entry.
+# [P] Mask the hardware slot in device and RFC spellings before hashing (SI-2).
+_ENTRY_HARDWARE: Final = re.compile(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-?)[0-9a-f]{12}(?![0-9a-f])", re.IGNORECASE)
 
-    The same ``entryUuid`` always yields the same id, and two consumers reading the
-    same device into different namespaces stay apart.  **No spec rule states this
-    shape** — system.md §Message Center names the helper in its frozen-name list and
-    gives it no behaviour, so this is the smallest reading of the name and it is
-    reported as a spec gap [system.md §Message Center, BLOCKED item of the R.3
-    report].  It refuses an empty entry uuid rather than minting an id that would
-    collide for every corrupt entry, and, when a namespace names the id, refuses an
-    integer the interpreter cannot spell rather than leaking the ``ValueError``
-    its spelling would raise
-    [README §Arguments out of range].
+
+def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
+    """Return a stable opaque repair id, optionally prefixed by the caller's namespace.
+
+    [P] Mask the UUID's hardware slot before hashing (system.md §Message Center).
+    Use a non-personal namespace per installation. An empty entry id or an
+    integer too large to spell raises LoxoneArgumentError.
     """
     if not entry_uuid:
         msg = "message_center_issue_id needs a non-empty entry uuid"
         raise LoxoneArgumentError(msg, reason=ErrorReason.ARGUMENT_OUT_OF_RANGE)
+    _refuse_unspellable_integer(entry_uuid)
     if namespace:
-        # The f-string below spells both parts; an integer past the interpreter's
-        # integer-string limit would leak a bare ValueError from that spelling.
-        _refuse_unspellable_integer(entry_uuid)
         _refuse_unspellable_integer(namespace)
-    return f"{namespace}:{entry_uuid}" if namespace else entry_uuid
+    masked = _ENTRY_HARDWARE.sub(r"\1*", str(entry_uuid))
+    suffix = hashlib.sha256(masked.encode("utf-8", errors="surrogatepass")).hexdigest()
+    return f"{namespace}:{suffix}" if namespace else suffix
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

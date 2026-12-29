@@ -787,7 +787,7 @@
         "host": "device.invalid", "expected_serial": "configured",
         "plain_probe": { "serial": "different", "https_status": 1 }
       },
-      "expect": { "error": "url-choice" }
+      "expect": { "error": "serial-mismatch" }
     },
     {
       "id": "direct-002",

@@ -46,6 +46,12 @@ Loxone class set is undocumented, [I] — LC-A.12-9]: raw > 3 →
 empty summary is *no counts, max = info*. Class 0 is informational,
 which is deliberately **not** a problem-level entry [X comment, I].
 
+[P] `message_center_issue_id(entry_uuid, *, namespace="")` replaces
+the final 12 hex digits of an 8-4-4-16 or 8-4-4-4-12 UUID with `*` before
+hashing the entry text (SHA-256, UTF-8, lowercase hex). The optional
+`namespace:` prefix stays literal. A namespace must distinguish devices
+whose entries differ only in that hardware slot. The raw entry is unchanged.
+
 ## Push notifications
 
 `globalStates.notifications` carries one JSON object per push [D

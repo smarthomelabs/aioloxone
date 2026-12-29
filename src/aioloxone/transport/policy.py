@@ -211,6 +211,9 @@ USER_DISABLED: Final = _final(
 USER_DISABLED_REPLY: Final = _final(
     "LL 423", event="auth_required", reason=ErrorReason.USER_DISABLED, error=LoxoneUserDisabledError
 )
+_TOKEN_ONLY_REFUSED: Final = _final(
+    "token-only refusal", event="auth_required", reason=ErrorReason.TOKEN_INVALID, error=LoxoneTokenError
+)
 #: close 4004 / 4005 — a user changed: reconnect promptly from attempt 0; the
 #: next pass runs the stored-token path [D + P; I — LC-A.7-1].
 PROMPT_RECONNECT: Final = _retry("close 4004/4005", reset_backoff=True)
@@ -295,7 +298,7 @@ LL_POLICY: Final[Mapping[int, ClosePolicy]] = MappingProxyType(
 #: transient connection rows, then the two catch-alls. Concatenated in document
 #: order; the documentation table in ``docs/transport.md`` is compared with the
 #: result by a test.
-_FATAL_ROWS: Final[tuple[ClosePolicy, ...]] = (USER_BLOCKED, USER_DISABLED, USER_DISABLED_REPLY)
+_FATAL_ROWS: Final[tuple[ClosePolicy, ...]] = (USER_BLOCKED, USER_DISABLED, USER_DISABLED_REPLY, _TOKEN_ONLY_REFUSED)
 _ACT_ROWS: Final[tuple[ClosePolicy, ...]] = (
     PROMPT_RECONNECT,
     FIRMWARE_UPDATE,
@@ -380,7 +383,8 @@ def _classify_auth(error: LoxoneError) -> Decision | None:
     if isinstance(error, LoxoneInvalidCredentialsError):
         return Decision(policy=PASSWORD_REJECTED, code=error.code)
     if isinstance(error, LoxoneTokenError):
-        return Decision(policy=INVALID_TOKEN, code=error.code)
+        policy = _TOKEN_ONLY_REFUSED if error.reason == ErrorReason.TOKEN_INVALID else INVALID_TOKEN
+        return Decision(policy=policy, code=error.code)
     return None
 
 

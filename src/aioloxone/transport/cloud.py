@@ -345,11 +345,18 @@ def remote_connect_redirect_target(status: int, location: str | None) -> DialTar
 
     Raises:
         LoxoneConnectionError: ``remote-status-<n>`` for anything but a redirect
-            carrying a ``Location``.
+            carrying a ``Location``, or ``url-choice`` for an unsafe target [P].
     """
     if status not in REDIRECT_STATUSES or not location:
         raise _remote_status(status)
-    return _https_target(location)
+    try:
+        target = urlsplit(location)
+        if target.scheme == "https" and target.hostname and target.username is None:
+            return _https_target(location)
+    except ValueError:
+        pass
+    message = "Remote Connect requires an HTTPS device URL"
+    raise _configuration(message, reason=ErrorReason.URL_CHOICE)
 
 
 def _flag(value: object) -> bool:
@@ -401,13 +408,12 @@ async def _get(
     *,
     ssl: _ssl.SSLContext | bool,
     request_timeout: float,
-    redirects: bool,
 ) -> tuple[int, str, str | None]:
     """GET ``url`` through the injected session; return status, body and ``Location``."""
     async with session.get(
         url,
         ssl=ssl,
-        allow_redirects=redirects,
+        allow_redirects=False,
         timeout=aiohttp.ClientTimeout(total=request_timeout),
     ) as response:
         return response.status, await response.text(), response.headers.get("Location")
@@ -452,7 +458,6 @@ async def resolve_remote(  # noqa: PLR0913 - the injected services are keyword-o
             f"{remote_connect_url}/{serial}/getip?snr={serial}",
             ssl=ssl,
             request_timeout=request_timeout,
-            redirects=False,
         )
         return tls_dial_target(remote_connect_getip_target(status, _json_object(text)), serial)
     except LoxoneConnectionError as exc:
@@ -461,25 +466,32 @@ async def resolve_remote(  # noqa: PLR0913 - the injected services are keyword-o
         last = LoxoneConnectionError("the Remote Connect service is unreachable")
     try:
         status, _, location = await _get(
-            session, f"{remote_connect_url}/{serial}", ssl=ssl, request_timeout=request_timeout, redirects=False
+            session, f"{remote_connect_url}/{serial}", ssl=ssl, request_timeout=request_timeout
         )
         return tls_dial_target(remote_connect_redirect_target(status, location), serial)
     except LoxoneConnectionError as exc:
         last = exc
     except (aiohttp.ClientError, TimeoutError):
         last = LoxoneConnectionError("the Remote Connect service is unreachable")
+    cloud_tls = parse_url(clouddns_url).scheme == "https"
+    if not cloud_tls and parse_url(remote_connect_url).scheme == "https":
+        message = "an HTTPS lookup requires an HTTPS fallback resolver"
+        raise _configuration(message, reason=ErrorReason.URL_CHOICE)
     try:
         status, text, _ = await _get(
             session,
             f"{clouddns_url}/?getip&snr={serial}&json=true",
             ssl=ssl,
             request_timeout=request_timeout,
-            redirects=False,
         )
         body = _json_object(text)
         if status != _CODE_OK or body is None:
             raise _remote_status(status)
-        return tls_dial_target(clouddns_target(body, prefer_https=prefer_https), serial)
+        target = clouddns_target(body, prefer_https=prefer_https)
+        if not target.tls and cloud_tls:
+            message = "CloudDNS cannot downgrade an HTTPS connection"
+            raise _configuration(message, reason=ErrorReason.URL_CHOICE)
+        return tls_dial_target(target, serial)
     except LoxoneConnectionError as exc:
         last = exc
     except (aiohttp.ClientError, TimeoutError):

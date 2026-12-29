@@ -153,7 +153,7 @@ async def test_serial_mismatch_stops_after_the_probe(
         request = client.connect()
     with pytest.raises(LoxoneConnectionError) as caught:
         await request
-    assert caught.value.reason == "url-choice"
+    assert caught.value.reason == "serial-mismatch"
     assert request_log.paths == ["/jdev/cfg/apiKey"]
 
 

@@ -19,8 +19,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from aioloxone.errors import LoxoneConnectionError
 from aioloxone.testing import FakeMiniserver
 from aioloxone.transport import MiniserverClient
-from aioloxone.transport.cloud import http_url, ws_url
-from aioloxone.transport.websocket import WebsocketChannel
+from aioloxone.transport.cloud import http_url, resolve_remote, ws_url
+from aioloxone.transport.websocket import WebsocketChannel, _verify_transport
 
 from .conftest import PASSWORD, USER, ManualClock
 
@@ -101,11 +101,8 @@ async def test_plain_websocket_refuses_a_tls_redirect(serve: Any, http: aiohttp.
     assert caught.value.reason == "url-choice"
 
 
-async def test_websocket_mismatch_does_not_wait_for_close_reply(
-    serve: Any, http: aiohttp.ClientSession, tmp_path: Path
-) -> None:
+async def test_websocket_mismatch_does_not_wait_for_close_reply(serve: Any, http: aiohttp.ClientSession) -> None:
     """[P] A silent peer cannot delay the §2.6 refusal past the open timeout."""
-    server, context = _contexts(tmp_path)
     received: asyncio.Future[aiohttp.WSMsgType] = asyncio.get_running_loop().create_future()
     release = asyncio.Event()
 
@@ -120,19 +117,81 @@ async def test_websocket_mismatch_does_not_wait_for_close_reply(
     peer.router.add_get("/ws/rfc6455", silent)
     plain = await serve(peer)
 
-    async def redirect(request: web.Request) -> web.Response:
-        raise web.HTTPFound(location=http_url(plain, request.path))
-
-    app = web.Application()
-    app.router.add_get("/ws/rfc6455", redirect)
-    tls = await serve(app, ssl_context=server)
     try:
         async with asyncio.timeout(2):
+            ws = await http.ws_connect(ws_url(plain.scheme, plain.host, plain.port), protocols=("remotecontrol",))
             with pytest.raises(LoxoneConnectionError) as caught:
-                await WebsocketChannel.open(
-                    http, ws_url(tls.scheme, tls.host, tls.port), ssl=context, clock=ManualClock(), open_timeout=1
-                )
+                await _verify_transport(ws, ws_url("https", plain.host, plain.port))
             assert caught.value.reason == "url-choice"
             assert await received is aiohttp.WSMsgType.CLOSE
     finally:
         release.set()
+
+
+async def test_websocket_redirect_never_reaches_a_second_origin(serve: Any, http: aiohttp.ClientSession) -> None:
+    """[P] A redirect must stop even when both endpoints have the same TLS mode (§2.6)."""
+    reached = False
+
+    async def destination(_: web.Request) -> web.Response:
+        nonlocal reached
+        reached = True
+        return web.Response()
+
+    peer = web.Application()
+    peer.router.add_get("/ws/rfc6455", destination)
+    other = await serve(peer)
+
+    async def redirect(request: web.Request) -> web.Response:
+        raise web.HTTPFound(location=http_url(other, request.path))
+
+    app = web.Application()
+    app.router.add_get("/ws/rfc6455", redirect)
+    first = await serve(app)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await WebsocketChannel.open(http, ws_url(first.scheme, first.host, first.port), ssl=False, clock=ManualClock())
+    assert caught.value.reason == "url-choice"
+    assert not reached
+
+
+async def test_https_resolution_refuses_plain_fallback(serve: Any, http: aiohttp.ClientSession, tmp_path: Path) -> None:
+    """[P] The HTTPS floor covers CloudDNS even if only a plain address is advertised (§2.6)."""
+    server, context = _contexts(tmp_path)
+
+    async def plain(_: web.Request) -> web.Response:
+        return web.json_response({"Code": 200, "IP": "device.invalid:80", "PortOpen": True})
+
+    app = web.Application()
+    app.router.add_get("/", plain)
+    tls = await serve(app, ssl_context=server)
+    base = http_url(tls, "").rstrip("/")
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await resolve_remote(http, "synthetic", ssl=context, remote_connect_url=base, clouddns_url=base)
+    assert caught.value.reason == "url-choice"
+
+
+async def test_https_remote_connect_never_falls_back_to_a_plain_resolver(
+    serve: Any, http: aiohttp.ClientSession, tmp_path: Path
+) -> None:
+    """[P] A refused HTTPS lookup must keep the floor through fallback (§2.6)."""
+    server, context = _contexts(tmp_path)
+    tls = await serve(web.Application(), ssl_context=server)
+    reached = False
+
+    async def plain(_: web.Request) -> web.Response:
+        nonlocal reached
+        reached = True
+        return web.Response(status=404)
+
+    app = web.Application()
+    app.router.add_get("/", plain)
+    other = await serve(app)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await resolve_remote(
+            http,
+            "synthetic",
+            ssl=context,
+            remote_connect_url=http_url(tls, "").rstrip("/"),
+            clouddns_url=http_url(other, "").rstrip("/"),
+        )
+    assert not reached
+    assert caught.value.reason == "url-choice"
