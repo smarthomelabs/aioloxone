@@ -794,7 +794,8 @@ layer survives and returns):
 * **Raise:** `header-length`, `header-byte-0`, `header-identifier`,
   `body-without-header`, `body-overrun` (frame/header discipline — a
   stream this decoder cannot trust yields no message to carry a value
-  alongside), `ll-unparsable` (§6.7), `minutes-out-of-range` (§9.4, both
+  alongside), `oversize-message` (the declared or accumulated logical body
+  exceeds the websocket ceiling), `ll-unparsable` (§6.7), `minutes-out-of-range` (§9.4, both
   directions), `unroutable-control` (auth spec §7.4 step 5),
   `fenc-reply-unusable` (auth spec §7.7), `public-key-not-spki`
   (auth spec §2.3 — the SPKI loader refusing a non-SPKI wrapper).

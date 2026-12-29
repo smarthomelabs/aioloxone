@@ -14,7 +14,11 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +82,7 @@ async def test_a_recording_is_a_valid_recorded_corpus_entry(house_fake: FakeMini
     assert any(line["kind"] == "binary" for line in lines)
     assert "wrote" in printed
     assert "record-checklist" in printed
+    assert "never commit a hardware recording" in printed
 
 
 async def test_cg3_no_personal_field_reaches_any_written_file(house_fake: FakeMiniserver, tmp_path: Path) -> None:
@@ -166,6 +171,114 @@ async def test_a_recording_never_overwrites_an_entry(house_fake: FakeMiniserver,
 
 
 # --------------------------------------------------------------------------- units
+
+
+def _empty_recording() -> record.Recording:
+    return record.Recording(meta={}, structure={}, frames=[], report={}, dropped={})
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
+def test_write_entry_uses_owner_only_files(tmp_path: Path) -> None:
+    """[P] The destination and every payload are private to their owner."""
+    out = tmp_path / "entry"
+    record.write_entry(_empty_recording(), out)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o700
+    for name in ("meta.json", "structure.json", "frames.jsonl"):
+        assert stat.S_IMODE((out / name).stat().st_mode) == 0o600
+    assert not (out / ".recording").exists()
+
+
+def test_write_entry_preserves_competing_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] A failed exclusive open gives the recorder no ownership of the marker."""
+    out = tmp_path / "entry"
+    marker = out / "meta.json"
+    original_open = os.open
+
+    def collide(path: Path, flags: int, mode: int) -> int:
+        if path == marker:
+            marker.write_bytes(b"other writer")
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", collide)
+    with pytest.raises(FileExistsError):
+        record.write_entry(_empty_recording(), out)
+    assert marker.read_bytes() == b"other writer"
+
+
+def test_write_entry_removes_its_failed_metadata(tmp_path: Path) -> None:
+    """[P] An encoding failure after exclusive creation leaves no completion marker."""
+    out = tmp_path / "entry"
+    recording = _empty_recording()
+    recording.meta["notes"] = "\ud800"
+    with pytest.raises(UnicodeEncodeError):
+        record.write_entry(recording, out)
+    assert (out / "frames.jsonl").exists()
+    assert not (out / "meta.json").exists()
+
+
+def test_write_entry_without_fchmod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] Exclusive creation requests private permissions even without fchmod."""
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    original_open = os.open
+    modes: list[int] = []
+
+    def observe_open(path: Path, flags: int, mode: int) -> int:
+        assert flags & os.O_EXCL
+        modes.append(mode)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", observe_open)
+    out = tmp_path / "entry"
+    paths = record.write_entry(_empty_recording(), out)
+    assert modes == [0o600] * 3
+    assert all(path.is_file() for path in paths)
+    if os.name == "posix":
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in paths)
+    assert not (out / ".recording").exists()
+
+
+def test_write_entry_reserves_the_destination_exclusively(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] Two writers cannot both turn the same empty directory into an entry."""
+    out = tmp_path / "entry"
+    barrier = threading.Barrier(2)
+    original_mkdir = Path.mkdir
+
+    def synchronized_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        result = original_mkdir(self, *args, **kwargs)
+        if self == out:
+            barrier.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(Path, "mkdir", synchronized_mkdir)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(record.write_entry, _empty_recording(), out) for _ in range(2)]
+        outcomes: list[str] = []
+        for future in futures:
+            try:
+                future.result()
+            except FileExistsError:
+                outcomes.append("refused")
+            else:
+                outcomes.append("written")
+    assert sorted(outcomes) == ["refused", "written"]
+
+
+def test_a_failed_write_does_not_leave_a_complete_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] ``meta.json`` is written last, so a failed payload write is incomplete."""
+    out = tmp_path / "entry"
+    recording = record.Recording(meta={}, structure={}, frames=[{"payload": 1}], report={}, dropped={})
+    original_dump = record._dump  # noqa: SLF001 - the writer's serialization seam
+
+    def fail_on_frames(payload: object, *, indent: int | None = None) -> str:
+        if isinstance(payload, dict) and payload.get("payload") == 1:
+            message = "synthetic write failure"
+            raise OSError(message)
+        return original_dump(payload, indent=indent)
+
+    monkeypatch.setattr(record, "_dump", fail_on_frames)
+    with pytest.raises(OSError, match="synthetic write failure"):
+        record.write_entry(recording, out)
+    assert not (out / "meta.json").exists()
 
 
 def entry_frames() -> list[record.TappedFrame]:

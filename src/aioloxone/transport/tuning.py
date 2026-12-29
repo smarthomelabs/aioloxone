@@ -84,7 +84,7 @@ INITIAL_TABLES_WINDOW: Final[float] = 5.0
 #: pinned aiohttp 3.14.5, measured on loopback, P.7b]. No real file size is
 #: recorded here, so the value is a decision with no measured margin; the largest
 #: file a real Miniserver serves is **LC-P.7-1** (open) [P].
-MAX_MESSAGE_SIZE: Final[int] = 64 * 1024 * 1024
+MAX_MESSAGE_SIZE: Final[int] = const._MAX_MESSAGE_SIZE  # noqa: SLF001 - the sans-I/O decoder cannot import transport
 
 #: The largest device file one fetch may read (transport §5.7) [P].
 MAX_FETCH_BYTES: Final[int] = 8 * 1024 * 1024

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -18,7 +19,8 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
-from aioloxone.transport.cloud import http_url
+from aioloxone.transport import tuning
+from aioloxone.transport.cloud import DialTarget, http_url
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
 from .conftest import InstantClock, RequestLog
@@ -254,6 +256,33 @@ async def test_the_public_key_is_returned_verbatim(serve: Any, http: aiohttp.Cli
     assert await api.get_public_key() == "KEY"
 
 
+async def test_a_tls_traceback_does_not_name_the_host(serve: Any, http: aiohttp.ClientSession) -> None:
+    """[P] The chained aiohttp error cannot leak the dial host into a traceback."""
+    plain = await serve(web.Application())
+    api = HttpApi(
+        http,
+        DialTarget(scheme="https", host=plain.host, port=plain.port),
+        ssl=True,
+        sleep=InstantClock().sleep,
+    )
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text("jdev/cfg/apiKey")
+    assert plain.host not in "".join(traceback.format_exception(caught.value))
+
+
+async def test_a_bootstrap_metadata_body_over_the_limit_is_refused(
+    serve: Any, http: aiohttp.ClientSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] The metadata read is bounded before its body is buffered."""
+    monkeypatch.setattr(tuning, "MAX_FETCH_BYTES", 16)
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "K" * 100)))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneProtocolError) as caught:
+        await api.get_public_key()
+    assert caught.value.reason == "oversize-body"
+
+
 async def test_an_empty_public_key_is_refused(serve: Any, http: aiohttp.ClientSession) -> None:
     app = web.Application()
     app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "")))
@@ -304,3 +333,22 @@ def test_origin_change_stops_on_the_first_unsafe_hop(location: str) -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
         _redirect_url(second, location, tls=True)
     assert caught.value.reason == "url-choice"
+
+
+def test_a_deep_probe_value_is_the_typed_error() -> None:
+    """[P] JSON nesting failures stay in the probe's connection-error hierarchy."""
+    with pytest.raises(LoxoneConnectionError) as caught:
+        parse_probe('{"snr":"s","version":"17.0","extra":' + "[" * 1_001 + "]" * 1_001 + "}")
+    assert caught.value.reason == "probe-reply-unparsable"
+
+
+def test_a_decoded_probe_obeys_the_same_depth_limit() -> None:
+    """[P] The root has depth zero, including when a caller supplies a mapping."""
+    extra: object = 0
+    for _ in range(999):
+        extra = [extra]
+    probe = {"snr": "s", "version": "17.0", "extra": extra}
+    assert parse_probe(probe).version == "17.0"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        parse_probe({**probe, "extra": [extra]})
+    assert caught.value.reason == "probe-reply-unparsable"

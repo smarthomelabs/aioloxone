@@ -39,6 +39,10 @@ __all__ = [
     "ProtocolDiagnostic",
 ]
 
+#: The websocket message and logical-body ceiling (transport §6.5). Private:
+#: the public tuning alias lives in ``transport.tuning``.
+_MAX_MESSAGE_SIZE: Final[int] = 64 * 1024 * 1024
+
 #: AES key length in bytes. ``auth.md`` §2.1: the client generates a fresh
 #: AES-256 key — 32 bytes — and IV per socket.
 AES_KEY_SIZE: Final[int] = 32

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ssl
+import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,17 @@ def _contexts(tmp_path: Path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
     client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     client.load_verify_locations(cadata=pem.decode("ascii"))
     return server, client
+
+
+async def test_a_websocket_traceback_does_not_name_the_host(
+    serve: Any, http: aiohttp.ClientSession, tmp_path: Path
+) -> None:
+    """[P] The chained aiohttp error cannot leak the websocket host into a traceback."""
+    _server, context = _contexts(tmp_path)
+    plain = await serve(web.Application())
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await WebsocketChannel.open(http, ws_url("https", plain.host, plain.port), ssl=context, clock=ManualClock())
+    assert plain.host not in "".join(traceback.format_exception(caught.value))
 
 
 async def test_websocket_downgrade_stops_before_key_exchange(
@@ -134,10 +146,15 @@ async def test_websocket_handshake_aiohttp_contract(http: aiohttp.ClientSession)
         assert hasattr(http, name), f"aiohttp {aiohttp.__version__} lacks {name}. Recheck _Handshake."
 
     # A hostless URL exercises the actual upgrade through session.request
-    # and stops at aiohttp's URL validation, before DNS or a connection.
+    # and stops at aiohttp's URL validation (an aiohttp.ClientError), before
+    # DNS or a connection. The error is raised after the handler, so it carries
+    # no aiohttp cause that could name the host (§9, NEW-5).
     with pytest.raises(LoxoneConnectionError) as caught:
         await WebsocketChannel.open(http, "ws:///ws/rfc6455", ssl=False, clock=ManualClock())
-    assert isinstance(caught.value.__cause__, aiohttp.InvalidURL)
+    assert str(caught.value) == "the websocket could not be opened"
+    assert caught.value.reason is None
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
 
 
 async def test_websocket_redirect_never_reaches_a_second_origin(serve: Any, http: aiohttp.ClientSession) -> None:

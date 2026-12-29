@@ -17,12 +17,12 @@ point, so a test pins it without a socket and a change to a rule is one edit:
 
 from __future__ import annotations
 
-import json
 import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.protocol.ll import Dialect, LLResponse, ReplyValue
 from aioloxone.transport.cloud import DialTarget, ParsedUrl, apply_redirect_target, tls_dial_target
@@ -215,10 +215,7 @@ def fenc_value(text: str) -> ReplyValue:
     """
     stripped = text.strip()
     if stripped.startswith(("{", "[")):
-        try:
-            document = json.loads(stripped)
-        except ValueError:
-            return text
+        document = parse_json_text(stripped)
         if isinstance(document, dict | list):
             return document
     return text

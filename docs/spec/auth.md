@@ -1172,12 +1172,21 @@ replies that carry one) [D v16 p. 16–17 — the documented rights bitmap
 — + p. 30, p. 32], kept because the bitmap is what tells a consumer
 *what the token may do*. It enters no log line (§9.1 unchanged) and
 deliberately **no password field** accompanies it [P — contract v1
-`TokenData`]. The contract's `TokenData` does not yet carry the field:
-that additive surface is gate item **CG-G10-9** (`token_rights:
-int | None`) on WP-G.10's list — this spec states the rule and cites
-the gate. `hashAlg` is not
-optional decoration: §4.4a needs it to hash a token command with a key
-that arrived without an algorithm. The client identity of §4.3 persists
+`TokenData`].
+
+[P] An older store or first grant without rights keeps
+`TokenData.token_rights` and `session.token_rights` at `None` until a reply
+supplies them. A §4.5 update preserves each omitted field, including the
+stored expiry. A nonempty update without `validUntil` still schedules the
+minimum delay under §4.6. An explicit numeric zero updates either field.
+
+[P] Boolean values are invalid numbers. A boolean `tokenRights` falls back
+to zero. A boolean `validUntil` means an unknown lifespan, represented by
+the current instant from the injected clock (§4.6). Finite fractional
+rights truncate toward zero. The library imposes no bitmap range check.
+
+§4.4a needs `hashAlg` to hash a token command with a key that arrived
+without an algorithm. The client identity of §4.3 persists
 beside it, so a restart re-uses both [P].
 
 ## 10. Constants (module `aioloxone/protocol/const.py`; T-2)

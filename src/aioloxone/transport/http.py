@@ -16,7 +16,6 @@ exactly one parser, :func:`parse_probe`, feeding the typed
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +25,7 @@ from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import (
     ErrorReason,
     LoxoneAuthError,
@@ -44,6 +44,7 @@ from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_htm
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
+from aioloxone.transport.body import _decode_text, _read_bounded
 from aioloxone.transport.cloud import (
     REDIRECT_STATUSES,
     DialTarget,
@@ -184,15 +185,10 @@ def parse_probe(value: object) -> ApiKeyInfo:
 
     Raises:
         LoxoneConnectionError: ``reason="probe-reply-unparsable"`` when the
-            value is not a key/value mapping after the swap, or lacks ``snr``
-            or ``version``.
+            value exceeds the nesting budget, is not a mapping after the
+            swap, or lacks ``snr`` or ``version``.
     """
-    document: object = value
-    if isinstance(value, str):
-        try:
-            document = json.loads(_UNESCAPED_QUOTE.sub('"', value))
-        except ValueError:
-            raise _probe_unparsable() from None
+    document = parse_json_text(_UNESCAPED_QUOTE.sub('"', value) if isinstance(value, str) else value)
     if not isinstance(document, Mapping):
         raise _probe_unparsable()
     serial = document.get("snr")
@@ -340,7 +336,8 @@ class HttpApi:
                 async with self._session.get(url, ssl=self._ssl, timeout=timeout, allow_redirects=False) as response:
                     location = response.headers.get("Location") or response.headers.get("URI")
                     if response.status not in REDIRECT_STATUSES or not location:
-                        return response.status, await response.text(errors="replace"), str(response.url)
+                        body = await _read_bounded(response, tuning.MAX_FETCH_BYTES)
+                        return response.status, _decode_text(response, body), str(response.url)
                     base = str(response.url)
                     url = _redirect_url(base, location, tls=tls)
         message = "too many bootstrap redirects"
@@ -358,21 +355,25 @@ class HttpApi:
         for attempt in range(self._tries):
             if attempt:
                 await self._sleep(self._base_delay * 2 ** (attempt - 1))
+            failure: LoxoneError | None = None
             try:
                 status, text, final_url = await self._get_once(path)
             except TimeoutError:
                 last = LoxoneTimeoutError("the Miniserver did not answer in time")
                 _LOGGER.debug("bootstrap GET try %d of %d timed out", attempt + 1, self._tries)
                 continue
-            except aiohttp.ClientSSLError as exc:
+            except aiohttp.ClientSSLError:
                 # A certificate or handshake failure is no refused/DNS/timeout failure:
                 # the §3.3 budget does not retry it, and the next try would fail alike.
                 message = "the TLS handshake with the Miniserver failed"
-                raise LoxoneConnectionError(message) from exc
+                failure = LoxoneConnectionError(message)
             except aiohttp.ClientError as exc:
                 last = LoxoneConnectionError("the Miniserver is unreachable")
                 _LOGGER.debug("bootstrap GET try %d of %d failed: %s", attempt + 1, self._tries, type(exc).__name__)
                 continue
+            if failure is not None:
+                # Raise after the handler: the aiohttp cause names the host (§9).
+                raise failure
             if status != _CODE_OK:
                 raise http_error(status, html_404=recognise_html_error(text) is not None and status == 404)  # noqa: PLR2004 - row 10's status
             return text, final_url

@@ -38,7 +38,7 @@ from.
 
 ## Before anything enters the repository
 
-Redact, then commit. This applies to fixtures, test data, docs, CHANGELOG lines, PR text and
+Redact before committing or sharing. This applies to fixtures, test data, docs, CHANGELOG lines, PR text and
 `LIVE-CHECKS.md` results. Remove or replace with stable placeholders:
 
 - passwords, tokens, JWTs, keys, salts, hashes and HMACs, visualisation passwords;
@@ -50,13 +50,15 @@ Redact, then commit. This applies to fixtures, test data, docs, CHANGELOG lines,
 Use the library's redaction rule set (`src/aioloxone/redaction.py`, or the CLI's redacting
 export) rather than ad-hoc edits, and keep UUIDs consistent across files after redaction so
 the fixture still links controls to states. Record in the capture's `meta.json` which
-redaction tool version ran. A recorded fixture, once committed, is never edited; a corrected
+redaction tool version ran. Existing recorded fixtures are immutable evidence; new hardware
+recordings stay local and are reviewed before voluntary sharing. A corrected
 capture is a new capture directory.
 
 ## Per repository
 
-- aioloxone: captures become `tests/fixtures/recorded/<capture-id>/` (`meta.json`,
-  `LoxAPP3.json`, `frames.jsonl`).
+- aioloxone: new hardware recordings stay outside the repository. Synthetic
+  corpus entries belong under `tests/corpus/`; existing `tests/fixtures/recorded/**`
+  files are immutable evidence.
 - ha-loxone-miniserver: diagnostics and registry exports become fixtures under `tests/fixtures/`
   only after the same redaction.
 - Both: the owner's own structure file and `.storage` are private and are never copied into

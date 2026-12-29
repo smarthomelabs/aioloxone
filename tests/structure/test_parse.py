@@ -210,6 +210,27 @@ def test_nesting_deeper_than_the_parser_holds_is_the_typed_error() -> None:
     assert "nesting" in str(raised.value)
 
 
+@pytest.mark.parametrize("value", [10**400, float("nan"), float("inf")])
+def test_an_unreadable_ms_info_number_is_absent(value: object) -> None:
+    """[P] Numeric conversion validates type, finiteness and float range before conversion."""
+    parsed = parse_structure({"msInfo": {"altitude": value}})
+    assert parsed.ms_info is not None
+    assert parsed.ms_info.altitude is None
+
+
+def test_a_deep_already_decoded_structure_is_the_typed_error() -> None:
+    """[P] One depth policy covers mappings as well as JSON text."""
+    document: dict[str, Any] = {}
+    current = document
+    for _ in range(2_000):
+        current["nested"] = {}
+        current = current["nested"]
+    with pytest.raises(LoxoneUnsupportedError) as raised:
+        parse_structure(document)
+    assert raised.value.reason == "structure file"
+    assert "nesting" in str(raised.value)
+
+
 def test_a_control_key_that_is_not_text_is_skipped() -> None:
     """SR-1.4: a malformed entry is skipped; its text-keyed neighbours survive."""
     parsed = parse_structure(

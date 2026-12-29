@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
+from typing import Final
 
 __all__ = [
     "as_count",
@@ -32,6 +34,7 @@ __all__ = [
     "digital_flag",
     "digital_state",
     "instant_number",
+    "json_depth_exceeded",
     "non_empty_text",
     "parse_json_text",
     "render_text",
@@ -163,16 +166,37 @@ def non_empty_text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+_MAX_JSON_DEPTH: Final[int] = 1000
+
+
+def json_depth_exceeded(value: object) -> bool:
+    """Return whether a decoded JSON value exceeds the one nesting budget [P].
+
+    The walk is iterative and treats a container cycle as excessive depth, so
+    caller-supplied mappings cannot turn the policy into an unbounded loop.
+    """
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        current, depth = pending.pop()
+        if depth > _MAX_JSON_DEPTH:
+            return True
+        if not isinstance(current, Mapping | list | tuple):
+            continue
+        children = current.values() if isinstance(current, Mapping) else current
+        pending.extend((child, depth + 1) for child in children)
+    return False
+
+
 def parse_json_text(raw: object) -> object | None:
     """Parse a JSON-text payload, pass an already-parsed value through.
 
-    Malformed text is *no information* (``None``), never a partial guess
-    [README §Value reading rule 3].
+    Malformed text, excessive nesting and container cycles are *no information*
+    (``None``), never a partial guess (``README §Value reading rule 3``) [P].
     """
     if not isinstance(raw, str):
-        return raw
+        return None if json_depth_exceeded(raw) else raw
     try:
         parsed: object = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    return parsed
+    return None if json_depth_exceeded(parsed) else parsed

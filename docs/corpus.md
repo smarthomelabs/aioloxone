@@ -35,6 +35,9 @@ tests/corpus/<name>/
   commands.jsonl     optional   command calls and their wire form
 ```
 
+The layout is flat. The release gate rejects nested payloads in both the
+sdist and the wheel. An entry's `meta.json` covers only its own files.
+
 `tests/test_corpus_schema.py` validates **every** directory under
 `tests/corpus/` against the schema and through the loader; run it on a
 local recording too, before you share it.

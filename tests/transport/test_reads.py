@@ -1,6 +1,6 @@
 """The transport §5.7 device reads: ``fetch_file`` bounds and ``sys_info`` passthrough.
 
-Every case drives :mod:`aioloxone.transport.reads` against a real local
+The integration cases drive :mod:`aioloxone.transport.reads` against a real local
 ``aiohttp`` app on loopback (no mock): the bound is checked against the reply's
 declared length and against a bounded streaming read for a missing or lying one,
 both refused **before** the body reaches the caller, and the authenticated URL —
@@ -19,7 +19,8 @@ import subprocess
 import sys
 import time
 import traceback
-from typing import TYPE_CHECKING, Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from aiohttp import web
@@ -37,11 +38,11 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
-from aioloxone.transport import reads
+from aioloxone.transport import body, reads, tuning
 from aioloxone.transport.cloud import DialTarget
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
     import aiohttp
 
@@ -102,6 +103,33 @@ def dead_target() -> DialTarget:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     return DialTarget(scheme="http", host="127.0.0.1", port=port)
+
+
+@pytest.mark.parametrize("limit", [5, 6])
+async def test_stream_checks_before_buffering(limit: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] Count the crossing chunk for diagnostics but never retain it (§5.7)."""
+
+    async def chunks(size: int) -> AsyncIterator[bytes]:
+        assert size >= 4
+        yield b"abcd"
+        yield b"ef"
+
+    response = cast(
+        "aiohttp.ClientResponse",
+        SimpleNamespace(status=200, content_length=None, content=SimpleNamespace(iter_chunked=chunks)),
+    )
+    retained = bytearray()
+    monkeypatch.setattr(body, "bytearray", lambda: retained, raising=False)
+    observed: list[int] = []
+    read = body._read_bounded(response, limit, progress=observed.append)  # noqa: SLF001 - shared reader boundary
+    if limit == 5:
+        with pytest.raises(LoxoneProtocolError) as caught:
+            await read
+        assert caught.value.reason == "oversize-body"
+        assert retained == b"abcd"
+    else:
+        assert await read == b"abcdef"
+    assert observed == [4, 6]
 
 
 async def test_declared_oversize_is_refused_before_the_body_is_read(
@@ -790,6 +818,19 @@ async def test_a_refused_getkey_ll_code_maps_through_the_error_table(
     target: DialTarget = await serve(app)
     with pytest.raises(LoxoneInvalidCredentialsError):
         await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_getkey_metadata_body_over_the_limit_is_refused(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[P] The preliminary one-time-key GET is bounded too."""
+    monkeypatch.setattr(tuning, "MAX_FETCH_BYTES", 16)
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply(_KEY + "x" * 100)))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.reason == "oversize-body"
 
 
 async def test_a_refused_getkey_http_status_maps_through_the_error_table(

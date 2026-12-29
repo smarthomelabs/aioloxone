@@ -7,7 +7,7 @@ tests/protocol/      pure unit tests: bytes in, typed values out (no event loop 
 tests/model/         structure → Control[T], semantics helpers
 tests/transport/     client against FakeMiniserver: auth, reconnect, close codes, token refresh
 tests/conformance/   the conformance suite (also run against other implementations' fixtures)
-tests/fixtures/recorded/<capture-id>/   redacted real captures (immutable)
+tests/fixtures/recorded/<capture-id>/   existing immutable evidence; new recordings stay local
 tests/fixtures/structure/               small hand-made structure files, each tagged synthetic
 tests/meta/          agent-file sync test
 ```
@@ -19,9 +19,11 @@ tests/meta/          agent-file sync test
    needing hardware do not exist; that is what `LIVE-CHECKS.md` is for.
 2. **Do not mock `aiohttp`** or patch transport internals. The fake speaks the same stack the
    client uses, so reconnect, close-code and token paths are exercised for real.
-3. **Recorded evidence beats hand-written data.** Prefer a capture under
-   `tests/fixtures/recorded/` over a hand-made payload. Hand-made structure files are marked
-   `synthetic` in their name and never claim a state or command that is not [D] or [O].
+3. **Recorded evidence beats hand-written data.** Existing captures under
+   `tests/fixtures/recorded/` are immutable evidence; new hardware recordings
+   stay local and are reviewed before voluntary sharing. Hand-made structure
+   files are marked `synthetic` in their name and never claim a state or
+   command that is not [D] or [O].
 4. **Immutable fixtures.** Add a new capture directory; never edit an existing one (the guard
    hooks and the protected-files check block it).
 5. **Freeze time** with an injected clock (protocol) or `freezegun`/loop time control
@@ -47,7 +49,9 @@ tests/fixtures/recorded/<capture-id>/
 ```
 
 Create captures with the CLI's recorder (read-only session, redaction applied on write); the
-contributor runs it, never an agent against a real host.
+contributor runs it, never an agent against a real host. New hardware recordings stay outside
+the repository; the format above describes existing immutable evidence, not a commitment to
+commit them.
 
 ## Conformance suite
 

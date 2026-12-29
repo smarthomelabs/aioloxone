@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -22,6 +23,7 @@ from aioloxone.contract import (
     StateValue,
     TextStateEvent,
     TokenChanged,
+    TokenData,
     VerifySpec,
 )
 from aioloxone.controls.inputs import text_input_command
@@ -420,6 +422,31 @@ async def test_remote_resolution_dials_the_resolved_device(
     clients.append(client)
     await client.connect()
     assert (client.target.host, client.target.port) == ("127.0.0.1", port)
+
+
+async def test_a_metadata_only_auth_reply_updates_the_public_token_snapshot(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """[P] Metadata-only authentication refreshes the snapshot without a rotation event."""
+    token = "stored-token"  # noqa: S105 - synthetic token shape
+    now = datetime.now(UTC).replace(microsecond=0)
+    lifetime = timedelta(days=1)
+    fake = await fake_factory(spec_config(tokens=(token,), clock=lambda: now, token_ttl=lifetime))
+    client = make_client(
+        fake,
+        http,
+        token=TokenData(token=token, valid_until=4_000_000_000, hash_alg="SHA256"),
+    )
+    clients.append(client)
+    events: list[Any] = []
+    client.subscribe_events(events.append)
+    await client.connect()
+    assert client.token is not None
+    assert client.token.token == token
+    assert client.token_rights == client.token.token_rights == 4
+    assert client.token.valid_until == (now + lifetime - datetime(2009, 1, 1, tzinfo=UTC)).total_seconds()
+    assert client.token.client_uuid == client.client_uuid
+    assert not [event for event in events if isinstance(event, TokenChanged)]
 
 
 async def test_the_session_reports_its_probe(

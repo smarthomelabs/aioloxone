@@ -66,9 +66,9 @@ encoded the same wrong belief. So:
 
 - A change that adds or changes a protocol command, a state mapping or a
   hardware semantic needs evidence. Accepted evidence is a redacted capture
-  under `tests/fixtures/recorded/`, a structure-file excerpt, or a settled
-  entry in `LIVE-CHECKS.md` with date, firmware and Miniserver generation. A
-  page reference in Loxone's v17 documents also counts.
+  kept outside the repository and shared voluntarily, a structure-file
+  excerpt, or a settled entry in `LIVE-CHECKS.md` with date, firmware and
+  Miniserver generation. A page reference in Loxone's v17 documents also counts.
 - "The Miniserver answered `Code 200`" is not evidence. An unknown command
   answers the same way. Show the state read back afterwards.
 - If you cannot test on hardware, put the behaviour behind a named helper and

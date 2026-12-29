@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
 
-from aioloxone._reading import text_or_none
+from aioloxone._reading import json_depth_exceeded, text_or_none
 from aioloxone.errors import ErrorReason, LoxoneUnsupportedError
 
 from .index import build_index
@@ -124,10 +125,9 @@ def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure:
         indexes built.
 
     Raises:
-        LoxoneUnsupportedError: The document as a whole is not a JSON object —
-            undecodable text, or a JSON array or atom.  That is the one fatal
-            case, because there is nothing to model (SR-1.4); every other
-            defect degrades to a default.
+        LoxoneUnsupportedError: The document cannot be decoded as a JSON
+            object, exceeds depth 1,000 (root at zero), or exhausts the
+            parser's recursion limit (SR-1.4) [P].
     """
     document = _load_document(data)
     lookup = _Lookup(rooms=_rooms(_section(document, "rooms")), categories=_categories(_section(document, "cats")))
@@ -145,7 +145,10 @@ def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure:
         message_center=_message_center(document.get("messageCenter")),
         raw=_read_only(document),
     )
-    return _with_index(parsed)
+    try:
+        return _with_index(parsed)
+    except RecursionError as error:
+        raise _nesting_error() from error
 
 
 def _with_index(parsed: Structure) -> Structure:
@@ -156,9 +159,17 @@ def _with_index(parsed: Structure) -> Structure:
     return replace(parsed, index=index)
 
 
+def _nesting_error() -> LoxoneUnsupportedError:
+    """Build the one typed refusal for excessive JSON nesting [P]."""
+    message = f"{ErrorReason.STRUCTURE_FILE}: JSON nesting too deep to parse"
+    return LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message)
+
+
 def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the document as a mapping, or raise the one fatal error (SR-1.4)."""
     if isinstance(data, Mapping):
+        if json_depth_exceeded(data):
+            raise _nesting_error()
         return data
     try:
         loaded = json.loads(check_and_decode_if_needed(data))
@@ -166,14 +177,15 @@ def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
         # Review m20: nesting past the JSON parser's stack is a document the
         # library refuses, told with the feature's own word — a raw
         # RecursionError escaping here would read as a library defect.
-        message = f"{ErrorReason.STRUCTURE_FILE}: JSON nesting too deep to parse"
-        raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message) from error
+        raise _nesting_error() from error
     except (json.JSONDecodeError, ValueError) as error:
         message = f"{ErrorReason.STRUCTURE_FILE}: not parsable as JSON ({error})"
         raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message) from error
     if not isinstance(loaded, dict):
         message = f"{ErrorReason.STRUCTURE_FILE}: not a JSON object"
         raise LoxoneUnsupportedError(ErrorReason.STRUCTURE_FILE, message)
+    if json_depth_exceeded(loaded):
+        raise _nesting_error()
     return loaded
 
 
@@ -587,10 +599,14 @@ def _flag(value: object) -> bool:
 
 
 def _number(value: object) -> float | None:
-    """Return a number field; a boolean is not a number [policy]."""
+    """Return a finite, float-representable number field [policy]."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _whole_number(value: object) -> int | None:

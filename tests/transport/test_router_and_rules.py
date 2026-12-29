@@ -228,6 +228,12 @@ def test_fenc_value_reads_objects_and_keeps_text() -> None:
     assert fenc_value("plain text") == "plain text"
 
 
+def test_a_deep_fenc_value_keeps_the_original_text() -> None:
+    """[P] A nesting failure is a fallback, not a raw RecursionError."""
+    text = "[" * 2_000 + "]" * 2_000
+    assert fenc_value(text) == text
+
+
 def test_fenc_reply_keeps_the_dialect_honest() -> None:
     upper = _ll("dev/sys/fenc/x", value="cipher")
     assert fenc_reply(upper, {"a": 1}).dialect is Dialect.UPPER_CODE_OBJECT

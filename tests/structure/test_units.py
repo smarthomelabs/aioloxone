@@ -318,9 +318,39 @@ def test_a_value_placeholder_uses_the_same_number_rule() -> None:
     assert units.render_value(12.5, "<v.1>") == "12.5"
 
 
-def test_a_spec_this_helper_cannot_execute_renders_empty() -> None:
-    """SR-5.7 step 2: an unusable spec is no output — the renderer never raises."""
-    assert units.render_value(3.5, "%99999999999999999999.2f") == ""
+def test_an_oversized_spec_is_literal_and_bounded() -> None:
+    """[P] Width and precision have a two-digit budget; an invalid spec has no slot."""
+    spec = "%99999999999999999999.2f"
+    assert units.parse_format(spec).kind.value == "none"
+    assert units.render_value(3.5, spec) == spec
+
+
+@pytest.mark.parametrize("spec", ["%5000000d", "%.5000000f"])
+def test_oversized_width_and_precision_have_no_slot(spec: str) -> None:
+    """[P] The numeric scan cannot build a multi-megabyte format field."""
+    assert units.parse_format(spec).kind.value == "none"
+    assert len(units.render_value(3.5, spec)) <= 256
+
+
+def test_a_long_format_is_a_bounded_literal() -> None:
+    """[P] The format-length budget applies before parsing or rendering."""
+    long_format = "x" * 300
+    assert units.parse_format(long_format).kind.value == "none"
+    assert len(units.parse_format(long_format).unit) <= 256
+    assert len(units.render_value(3.5, long_format)) <= 256
+
+
+@pytest.mark.parametrize("spec", ["%d" + " " * 255, "°" * 257, "<v>%%°%d" + "x" * 256])
+def test_overlong_format_is_literal_in_both_paths(spec: str) -> None:
+    """[P] SR-5.7 never interprets the prefix or appends a unit to it."""
+    assert units.render_value(3.5, spec, unit="U") == spec[:256]
+    assert units.parse_format(spec).unit == spec[:256]
+    assert units.clean_unit(spec) == spec[:256]
+
+
+def test_rendered_output_has_a_budget() -> None:
+    """[P] Even a caller-supplied value cannot produce an unbounded display string."""
+    assert len(units.render_value("x" * 5000, "%s")) == 1024
 
 
 @pytest.mark.parametrize("value", [["x"], {"a": 1}, object(), ()])

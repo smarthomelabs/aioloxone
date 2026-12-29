@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from aioloxone.errors import ErrorReason, LoxoneProtocolError
-from aioloxone.protocol.const import ProtocolDiagnostic
+from aioloxone.protocol.const import _MAX_MESSAGE_SIZE, ProtocolDiagnostic
 from aioloxone.protocol.messages import (
     BinaryFile,
     DaytimerTable,
@@ -358,6 +358,13 @@ class FrameState(StrEnum):
     AWAIT_BODY = "await_body"
 
 
+def _check_body_size(size: int) -> None:
+    """Refuse a declared or accumulated body over the websocket ceiling [P]."""
+    if size > _MAX_MESSAGE_SIZE:
+        message = f"body of {size} bytes exceeds the client limit of {_MAX_MESSAGE_SIZE} bytes"
+        raise LoxoneProtocolError(message, reason=ErrorReason.OVERSIZE_MESSAGE)
+
+
 class FrameDecoder:
     """The framing state machine of §3, driven by :meth:`feed`.
 
@@ -413,8 +420,8 @@ class FrameDecoder:
                 ``header-identifier`` for a header that does not parse;
                 ``body-without-header`` for a binary message that can be neither
                 a header nor body data; ``body-overrun`` when collected bytes
-                pass the declared length. §10.2: nothing else is ever raised
-                here.
+                pass the declared length, or ``oversize-message`` when the declared
+                or cumulative body exceeds the client limit (§10.2) [P].
         """
         if isinstance(frame, str):
             pending = self._pending
@@ -465,6 +472,7 @@ class FrameDecoder:
         """
         header = pending.header
         declared = header.length
+        _check_body_size(len(self._collected) + len(frame))
         collected = bytes(self._collected) + frame
         self._pending = None
         self._collected = bytearray()
@@ -520,6 +528,7 @@ class FrameDecoder:
         data under an exact pending header — only a standalone exact header may
         interrupt an exact body (§3.2's fourth bullet).
         """
+        _check_body_size(len(self._collected) + len(frame))
         self._collected += frame
         declared = pending.header.length
         if len(self._collected) > declared:
@@ -595,6 +604,8 @@ class FrameDecoder:
         if header.length == 0 and not header.estimated:
             self._reject_tail(header, tail)
             return [rule.empty_body()]
+        _check_body_size(header.length)
+        _check_body_size(len(tail))
         self._pending = _PendingBody(header=header, rule=rule)
         self._collected = bytearray(tail)
         if len(self._collected) > header.length:

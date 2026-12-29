@@ -451,12 +451,19 @@ async def _record(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
         duration=args.duration,
         today=record.capture_date(),
     )
-    written = record.write_entry(entry, args.out)
+    try:
+        written = record.write_entry(entry, args.out)
+    except FileExistsError as exc:
+        print(str(exc), file=out)
+        return _EXIT_ERROR
     print(f"anonymised: {', '.join(f'{k}={v}' for k, v in entry.report.items())}", file=out)
     print(f"dropped: {', '.join(f'{k}={v}' for k, v in sorted(entry.dropped.items())) or 'nothing'}", file=out)
     for path in written:
         print(f"wrote {path}", file=out)
-    print("next: review the entry with scripts/record-checklist.md before committing it", file=out)
+    print(
+        "next: review the entry with scripts/record-checklist.md before sharing it; never commit a hardware recording",
+        file=out,
+    )
     return 0
 
 

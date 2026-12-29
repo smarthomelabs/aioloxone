@@ -17,7 +17,6 @@ traffic [P]. Nothing in this module logs a host, a serial or a URL.
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -25,8 +24,11 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import ErrorReason, LoxoneConnectionError
 from aioloxone.redaction import hidden_repr
+from aioloxone.transport import tuning
+from aioloxone.transport.body import _decode_text, _read_bounded
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -67,7 +69,7 @@ CLOUDDNS_URL: Final[str] = "https://dns.loxonecloud.com"
 _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
 _TLS_SCHEMES: Final[frozenset[str]] = frozenset({"https", "wss"})
 _SCHEME_PREFIX: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_DECIMAL: Final = re.compile(r"^\d+$")
+_MAX_PORT: Final = 65535
 _HOST_FORM_FORBIDDEN: Final = re.compile(r"[\s/\[\]]")
 _CODE_OK: Final[int] = 200
 #: HTTP redirects recognised during resolution and bootstrap (§2.5-§2.6) [P].
@@ -305,10 +307,14 @@ def split_host_port(text: str, default_port: int) -> tuple[str, int]:
         host, port_text = value, ""
     else:
         host, _, port_text = value.rpartition(":") if ":" in value else (value, "", "")
-    if not host or (port_text and not _DECIMAL.match(port_text)):
+    if not host or (port_text and (len(port_text) > len(str(_MAX_PORT)) or not port_text.isdecimal())):
         message = "the cloud service answered an unusable address"
         raise _configuration(message, reason=ErrorReason.URL_HOST)
-    return host, int(port_text) if port_text else default_port
+    port = int(port_text) if port_text else default_port
+    if not 1 <= port <= _MAX_PORT:
+        message = "the cloud service answered an unusable port"
+        raise _configuration(message, reason=ErrorReason.URL_HOST)
+    return host, port
 
 
 def _remote_status(status: int) -> LoxoneConnectionError:
@@ -415,15 +421,13 @@ async def _get(
         allow_redirects=False,
         timeout=aiohttp.ClientTimeout(total=request_timeout),
     ) as response:
-        return response.status, await response.text(), response.headers.get("Location")
+        body = await _read_bounded(response, tuning.MAX_FETCH_BYTES)
+        return response.status, _decode_text(response, body), response.headers.get("Location")
 
 
 def _json_object(text: str) -> Mapping[str, Any] | None:
     """Return ``text`` as a JSON object, or ``None`` when it is not one."""
-    try:
-        document = json.loads(text)
-    except ValueError:
-        return None
+    document = parse_json_text(text)
     return document if isinstance(document, dict) else None
 
 

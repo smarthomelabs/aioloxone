@@ -2325,6 +2325,22 @@ def test_the_token_record_persists_what_the_contract_needs_and_no_more() -> None
     assert back.unsecure_password is True  # the weak-password warning survives restart
 
 
+def test_a_grant_without_rights_keeps_the_field_absent() -> None:
+    """[P] §9.2 stores no guessed rights on a grant or its later check."""
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    rig.reply("getjwt", value={"token": FAKE_TOKEN_TEXT, "validUntil": _to_2009(BASE + TOKEN_LIFETIME)})
+    assert rig.held_token().to_data().token_rights is None
+    rig.check()
+    rig.reply("getkey")
+    rig.reply("checktoken", value={"tokenRights": 0})
+    assert rig.held_token().to_data().token_rights == 0
+    assert rig.held_token().valid_until == BASE + TOKEN_LIFETIME
+    assert rig.machine.next_refresh == rig.now + auth.TOKEN_REFRESH_MIN_DELAY
+
+
 def test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag() -> None:
     """§9.2 with §4.1: a record with no rights and no warning reloads as both.
 
@@ -2537,6 +2553,19 @@ def test_an_absent_or_unusable_valid_until_means_an_unknown_lifespan() -> None:
     assert rig2.machine.next_refresh == rig2.now + auth.TOKEN_REFRESH_MIN_DELAY
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 10**15, True, "not a number"])
+def test_an_invalid_token_instant_uses_the_unknown_lifespan(value: object) -> None:
+    """[P] Non-finite, out-of-range and wrong-typed reply values never escape as defects."""
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    assert auth._loxone_instant(value, now) == now  # noqa: SLF001 - the reply boundary helper
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, "4", None])
+def test_an_invalid_token_rights_value_becomes_zero(value: object) -> None:
+    """[P] Rights are read only from a finite number, never from a boolean or text."""
+    assert auth._as_int(value) == 0  # noqa: SLF001 - the reply boundary helper
+
+
 def test_a_refresh_point_in_the_past_still_starts_the_refresh() -> None:
     """§4.6: the delay only postpones; a token that is already old refreshes now."""
     rig = Rig()
@@ -2644,7 +2673,7 @@ def test_a_bare_reply_never_reaches_the_key_handlers() -> None:
 
 @pytest.mark.parametrize(
     ("carried", "stored"),
-    [(7.0, 7), ("7", 0), (True, 1), (None, 7)],
+    [(7.0, 7), ("7", 0), (True, 0), (None, 7)],
     ids=["float", "string", "bool", "missing"],
 )
 def test_token_rights_are_stored_as_the_integer_the_reply_gives(carried: object, stored: int) -> None:

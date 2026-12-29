@@ -64,6 +64,7 @@ ALLOWED_REASONS = {
     "header-identifier",
     "body-without-header",
     "body-overrun",
+    "oversize-message",
 }
 
 _DOUBLE = Struct("<d")
@@ -234,6 +235,28 @@ def test_header_of_the_wrong_length_raises(data: bytes) -> None:
 def test_reserved_byte_is_never_validated() -> None:
     """§2.1 [D + P]: ``cReserved`` is unused and must not be checked."""
     assert parse_header(bytes([IDENTIFIER_BYTE, 6, 0x00, 0xFF]) + (0).to_bytes(4, "little")).length == 0
+
+
+def test_a_declared_body_over_the_client_limit_is_refused_before_buffering() -> None:
+    """[P] A logical body cannot grow past the 64 MiB ceiling (§10.2)."""
+    decoder = FrameDecoder()
+    with pytest.raises(LoxoneProtocolError) as caught:
+        decoder.feed(_header(2, length=64 * 1024 * 1024 + 1))
+    assert caught.value.reason == "oversize-message"
+    assert _state_of(decoder) is FrameState.AWAIT_HEADER
+
+
+def test_the_cumulative_body_limit_is_checked_before_appending() -> None:
+    """[P] The next header reports only the bytes retained before the refusal."""
+    ceiling = 64 * 1024 * 1024
+    decoder = FrameDecoder()
+    assert decoder.feed(_header(2, length=ceiling)) == []
+    assert decoder.feed(b"x") == []
+    with pytest.raises(LoxoneProtocolError) as caught:
+        decoder.feed(bytes(ceiling))
+    assert caught.value.reason == "oversize-message"
+    decoder.feed(_header(2, length=24))
+    assert decoder.drain_diagnostics()[0].detail["collected_bytes"] == 1
 
 
 def test_decoder_starts_and_resets_to_awaiting_header() -> None:
