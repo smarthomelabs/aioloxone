@@ -24,6 +24,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   a number too. Before, only the text form was replaced by `[redacted]`; a
   numeric one reached state callbacks and `snapshot()`. `FakeClient` does the
   same.
+- A refused `fetch_file()` or `sys_info()` no longer repeats the Miniserver's own
+  text in its error message, and the DEBUG line of a failed read says `other`
+  instead of the file name for a path it does not know. The line about an
+  unsolicited reply follows the same rule as a sent command.
 
 ## 0.3.0 - 2026-12-28
 

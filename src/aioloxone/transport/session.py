@@ -2560,10 +2560,11 @@ def _value_text(reply: ParsedReply) -> str | None:
 
 
 def _describe(reply: ParsedReply) -> str:
-    """Describe an unsolicited reply for a log line without any secret slot."""
+    """Describe an unsolicited reply for a log line: its command through the one log rule, and its code (§9.2)."""
     if isinstance(reply, LLResponse):
         try:
-            return f"{commands.correlation_key(reply.control)} code {reply.code}"
+            commands.correlation_key(reply.control)
         except LoxoneProtocolError:
             return f"unroutable code {reply.code}"
+        return f"{commands.command_for_log(reply.control)} code {reply.code}"
     return reply.dialect.value

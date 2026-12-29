@@ -301,6 +301,25 @@ async def test_the_observed_sys_info_refusal_in_an_http_200_is_a_rejected_comman
     assert "ll-refusal" in lines[0]
 
 
+async def test_a_failed_read_repeats_neither_the_file_name_nor_the_echo(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """§9.1, contract §Errors: a file name and a device's echo are external text, so neither is printed."""
+    caplog.set_level(logging.DEBUG, logger="aioloxone")
+
+    async def _file(_request: web.Request) -> web.Response:
+        return web.Response(text='{"LL": {"control": "jan-peeters.jpg?autht=HASH", "value": "", "Code": "403"}}')
+
+    app = _getkey_app()
+    app.router.add_get("/jan-peeters.jpg", _file)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneCommandRejected) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="jan-peeters.jpg", user="u", token=_token())
+    assert str(refused.value) == "the Miniserver refused the device read with Code 403 code=403 reason=ll-refusal"
+    assert "peeters" not in caplog.text
+    assert "device read failed (route other): ll-refusal" in caplog.text
+
+
 async def test_an_ll_refusal_in_a_file_answer_is_a_rejected_command(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:

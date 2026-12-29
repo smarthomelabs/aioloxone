@@ -334,6 +334,10 @@ def test_reply_helpers() -> None:
     assert _describe(LLResponse(control="", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)) == (
         "unroutable code 200"
     )
+    named = LLResponse(control="Jan Peeters/x", code=200, value="0", dialect=Dialect.UPPER_CODE_STRING)
+    assert _describe(named) == "*** code 200"  # an unknown word is the device's own text (§9.2)
+    routed = LLResponse(control="dev/sps/io/Jan Peeters/On", code=404, value="", dialect=Dialect.UPPER_CODE_STRING)
+    assert _describe(routed) == "dev/sps/io/*** code 404"
 
 
 def test_pass_error_prefers_a_close_code_and_flattens_groups() -> None:

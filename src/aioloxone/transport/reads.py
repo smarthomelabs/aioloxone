@@ -112,6 +112,15 @@ _ENVELOPE_LEAD: Final[bytes] = b" \t\r\n\x0b\x0c\xef\xbb\xbf"
 _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
 #: The undocumented diagnostics endpoint [O R4 §2.12].
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
+
+#: The leading path segments §9.1's log line may name: the command routes, the
+#: bell pictures and the structure file's directory (§5.7, §3.4).
+_KNOWN_ROUTES: Final[frozenset[str]] = frozenset({"jdev", "dev", "camimage", "data"})
+
+#: The control echoes a refusal's message may repeat, in both spellings
+#: (protocol §6.8): the diagnostics read [O **LC-L.1-1**].
+_KNOWN_CONTROLS: Final[frozenset[str]] = frozenset({_SYS_INFO_PATH, "dev/sys/info"})
+
 #: The streaming read's piece size — bound-checked after every piece (§5.7).
 _READ_CHUNK: Final[int] = 64 * 1024
 #: How much of a non-200 body is ever read: enough to recognise the HTML error
@@ -231,23 +240,26 @@ def _refused(refusal: LLResponse) -> LoxoneCommandRejected:
     here [O **LC-L.1-1**]: the same user serves the XML over basic auth while
     the app token's rights refuse the route, so re-authenticating changes
     nothing (the same reading auth §8 gives ``token-rights-denied``). The
-    message names the control echo and the code only — never the URL, path,
-    user or token (AGENTS.md rule 2).
+    message carries the code, and the control echo only when it is the one this
+    layer knows — never any other text the device sent, nor the URL, path, user
+    or token (AGENTS.md rule 2).
     """
-    control = refusal.control or "the device read"
+    control = refusal.control if refusal.control.lower() in _KNOWN_CONTROLS else "the device read"
     message = f"the Miniserver refused {control} with Code {refusal.code}"
     return LoxoneCommandRejected(refusal.code, message, reason=ErrorReason.LL_REFUSAL)
 
 
 def _route_word(path: str) -> str:
-    """Return the leading path segment as a loggable route word, the rest dropped.
+    """Return the leading path segment when it is a known route, else ``other``.
 
     The raw path (a ``camimage/{uuidAction}/{timestamp}`` carries an action uuid
     and a timestamp) is never logged; the route word names the route, not the
-    file, and never a credential, which is transport §9.1's rule.
+    file, and never a credential, which is transport §9.1's rule. A path of one
+    segment is a file name, which can name a person, so the word comes from
+    :data:`_KNOWN_ROUTES` and never from the path itself.
     """
-    stripped = path.strip("/")
-    return stripped.split("/", 1)[0].lower() if stripped else ""
+    word = path.strip("/").split("/", 1)[0].lower()
+    return word if word in _KNOWN_ROUTES else "other"
 
 
 def _refusal_word(failure: LoxoneError) -> str:
