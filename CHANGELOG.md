@@ -71,6 +71,15 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests
   and the secure websocket (NEW-1).
+- Oversized metadata responses and logical frame bodies are refused before they
+  are buffered, and malformed numeric or deeply nested replies stay within the
+  typed error hierarchy.
+- Display formats and terminal text are bounded and escaped, public token
+  snapshots follow metadata-only updates, and connection tracebacks no longer
+  name the host.
+- Recording files are created exclusively with owner-only permissions, the
+  package gate requires synthetic corpus provenance, and recorder guidance
+  keeps hardware recordings local.
 
 ### Fixed
 
