@@ -24,6 +24,37 @@ An explicit `https://` address is a TLS choice too; `https://` together with
 `ssl=False` is refused (`reason="url-choice"`) before anything is sent. The port
 is never a TLS signal: a Gen 1 answers plain HTTP on 443.
 
+### Migrating direct TLS connections
+
+[P] Direct sessions and `probe()` now start over HTTPS when you supply an
+`SSLContext`. With a scheme-less address the first request uses port 443.
+For another TLS port use an explicit HTTPS URL, or the standalone probe's
+`port=` override.
+
+If you connect by IP, pass `expected_serial=` from trusted configuration
+to both calls. Colons and ASCII case do not affect the comparison or the
+TLS hostname. The client builds that name before the first secure
+request, including redirects and automatic upgrades. A missing serial
+at that point raises `tls-target-no-serial`.
+You can also configure a hostname covered by the device certificate.
+
+```python
+from aioloxone import MiniserverClient, probe
+
+info = await probe(session, address, ssl=context, expected_serial=trusted_serial)
+client = MiniserverClient(
+    session, address, user=user, password=password, ssl=context, expected_serial=trusted_serial
+)
+```
+
+Never take `trusted_serial` from an unauthenticated discovery response.
+Every direct probe must match the configured identity or the client
+raises `url-choice` before requesting the public key. An automatic HTTP
+probe can still select plain transport. Use an explicit HTTPS URL or
+TLS context if your application requires TLS.
+
+### Shared session example
+
 Home Assistant passes its shared session:
 
 ```python
@@ -321,17 +352,31 @@ is not by itself a reauth trigger (open owner question, `WP-L.1` report).
 
 ## Remote Connect
 
-Pass `remote_serial=` to dial through Loxone's cloud. The target is resolved
-before the websocket (which follows no redirects): Remote Connect's
+Pass `remote_serial=` to dial through Loxone's cloud. [P] Omit
+`expected_serial` and use the default verification or a TLS context.
+Combining `remote_serial` with `expected_serial` or `ssl=False` raises
+`url-choice` before resolution. The target is resolved
+before opening the websocket. The client tries Remote Connect's
 `getip` JSON first, then its 307 form, then CloudDNS. A TLS target at a bare
 IP is rebuilt as `{ip-with-dashes}.{serial}.dyndns.loxonecloud.com` (or the
 adopted `DataCenter` domain) so the certificate matches. `client.target` is
 the resolved `(host, port, serial, cloud_domain)` record — build any other URL
 to the same device from it, never from your own host string.
 
-A probe that the device redirects is adopted verbatim (scheme, host and port
-of the final URL); the websocket then dials the scheme of the adopted target
-(F#11).
+[P] Each bootstrap redirect is checked before the next request. An HTTPS
+downgrade or a TLS redirect with `ssl=False` raises `url-choice`.
+If the session sets `auth=` or a default `Authorization`, `Cookie` or
+`Proxy-Authorization` header, a change of scheme, host or effective port
+also raises `url-choice`. Use a session without those defaults if bootstrap
+must redirect to another origin. Cookies in the session's cookie jar still
+follow aiohttp's normal scoping rules.
+The session adopts the final permitted probe URL's scheme, host and port
+for the websocket [I, F#11].
+
+[P] aiohttp may follow redirects during the websocket handshake. If the
+final socket uses a different TLS mode, the client closes it and raises
+`url-choice` before key exchange. This cannot detect a `wss` to `wss`
+redirect or any intermediate hop.
 
 ## Errors
 

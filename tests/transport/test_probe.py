@@ -8,19 +8,21 @@ pin every refusal it raises before a byte reaches the wire.
 
 from __future__ import annotations
 
-import contextlib
 import ssl
+from collections.abc import AsyncIterator, Awaitable
+from ipaddress import IPv4Address
+from typing import Any
 
 import aiohttp
 import pytest
 
-from aioloxone.errors import LoxoneConnectionError, LoxoneError
+from aioloxone.errors import LoxoneConnectionError
 from aioloxone.testing import FakeMiniserver
-from aioloxone.transport import ApiKeyInfo
+from aioloxone.transport import ApiKeyInfo, MiniserverClient
 from aioloxone.transport.cloud import parse_url
 from aioloxone.transport.session import probe
 
-from .conftest import InstantClock, RequestLog, settle
+from .conftest import PASSWORD, USER, InstantClock, RequestLog, settle, spec_config
 
 
 async def test_the_probe_answers_the_device_facts_with_no_session(
@@ -56,24 +58,103 @@ async def test_the_inputs_own_port_is_dialled_when_no_port_is_named(
     assert dialled == [("http", address.port)], "the input's port, not the plain default"
 
 
-async def test_a_tls_choice_without_a_scheme_dials_the_https_default(
-    http: aiohttp.ClientSession, request_log: RequestLog
-) -> None:
-    """§2.3 + LC-A.6-3: a TLS choice on a scheme-less input upgrades the port to 443.
+@pytest.fixture
+async def offline_http(request_log: RequestLog) -> AsyncIterator[aiohttp.ClientSession]:
+    """Record the selected URL, then abort before DNS or socket I/O."""
 
-    ``probe()`` resolves its target once and dials it, so the upgrade is the one
-    place its port rule differs from the session's pass (which probes plain and
-    only then upgrades through ``plan_dial``). The dial is what this test
-    measures: the upgrade outranks the input's own plain port. The outcome is
-    not asserted — nothing serves TLS at 443 on loopback, and no host is named
-    here beyond the loopback address.
-    """
-    clock = InstantClock()
-    with contextlib.suppress(LoxoneError):
-        await probe(http, "127.0.0.1", ssl=ssl.create_default_context(), sleep=clock.sleep)
-    assert request_log.urls, "the probe must dial the target it decided"
-    dialled = {(url.scheme, url.host, url.port) for url in request_log.urls}
-    assert dialled == {("https", "127.0.0.1", 443)}, "the 443 upgrade, not the input's port"
+    async def stop(_session: aiohttp.ClientSession, _context: Any, _params: aiohttp.TraceRequestStartParams) -> None:
+        message = "stopped before DNS"
+        raise LoxoneConnectionError(message)
+
+    trace = aiohttp.TraceConfig()
+    trace.on_request_start.extend([request_log.on_request_start, stop])
+    async with aiohttp.ClientSession(trace_configs=[trace]) as session:
+        yield session
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+async def test_a_tls_choice_without_a_scheme_dials_the_https_default(
+    offline_http: aiohttp.ClientSession, request_log: RequestLog, clients: list[MiniserverClient], *, standalone: bool
+) -> None:
+    """[P] Both entry points start with HTTPS on 443 even with an input port (§2.3)."""
+    host = "device.invalid:1900"
+    context = ssl.create_default_context()
+    request: Awaitable[object]
+    if standalone:
+        request = probe(offline_http, host, ssl=context)
+    else:
+        client = MiniserverClient(offline_http, host, user=USER, password=PASSWORD, ssl=context)
+        clients.append(client)
+        request = client.connect()
+    with pytest.raises(LoxoneConnectionError, match="stopped before DNS"):
+        await request
+    assert [(url.scheme, url.host, url.port) for url in request_log.urls] == [("https", "device.invalid", 443)]
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("pinned", [False, True])
+async def test_tls_ip_requires_trusted_serial_before_first_request(
+    offline_http: aiohttp.ClientSession,
+    request_log: RequestLog,
+    clients: list[MiniserverClient],
+    *,
+    standalone: bool,
+    pinned: bool,
+) -> None:
+    """[P] A TLS probe at an IP needs its certificate hostname before the GET (§2.6)."""
+    host = f"https://{IPv4Address(0)}:8443"
+    serial = spec_config().serial if pinned else None
+    request: Awaitable[object]
+    if standalone:
+        request = probe(offline_http, host, expected_serial=serial)
+    else:
+        client = MiniserverClient(offline_http, host, user=USER, password=PASSWORD, expected_serial=serial)
+        clients.append(client)
+        request = client.connect()
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await request
+    if pinned:
+        assert [(url.scheme, url.host, url.port) for url in request_log.urls] == [
+            ("https", f"0-0-0-0.{serial}.dyndns.loxonecloud.com".lower(), 8443)
+        ]
+    else:
+        assert caught.value.reason == "tls-target-no-serial"
+        assert request_log.urls == []
+
+
+async def test_direct_and_remote_serial_choices_are_exclusive(
+    offline_http: aiohttp.ClientSession, request_log: RequestLog, clients: list[MiniserverClient]
+) -> None:
+    client = MiniserverClient(
+        offline_http, "", user=USER, password=PASSWORD, expected_serial="direct", remote_serial="remote"
+    )
+    clients.append(client)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await client.connect()
+    assert caught.value.reason == "url-choice"
+    assert request_log.urls == []
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+async def test_serial_mismatch_stops_after_the_probe(
+    fake: FakeMiniserver,
+    http: aiohttp.ClientSession,
+    request_log: RequestLog,
+    clients: list[MiniserverClient],
+    *,
+    standalone: bool,
+) -> None:
+    request: Awaitable[object]
+    if standalone:
+        request = probe(http, fake.url, expected_serial="different")
+    else:
+        client = MiniserverClient(http, fake.url, user=USER, password=PASSWORD, expected_serial="different")
+        clients.append(client)
+        request = client.connect()
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await request
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == ["/jdev/cfg/apiKey"]
 
 
 @pytest.mark.parametrize("port", [0, -1, 65536])

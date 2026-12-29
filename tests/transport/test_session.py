@@ -53,7 +53,7 @@ from aioloxone.testing import (
     default_states,
     default_structure,
 )
-from aioloxone.transport import tuning
+from aioloxone.transport import MiniserverClient, tuning
 
 from .conftest import (
     PASSWORD,
@@ -374,6 +374,27 @@ async def test_a_configuration_refusal_comes_before_any_traffic(
     assert request_log.paths == []
 
 
+async def test_remote_plain_choice_is_refused_before_resolution(
+    http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
+) -> None:
+    """[P] Remote Connect requires TLS (§2.6). Relative service URLs keep a regression offline."""
+    client = MiniserverClient(
+        http,
+        "",
+        user=USER,
+        password=PASSWORD,
+        ssl=False,
+        remote_serial=spec_config().serial,
+        remote_connect_url="/remote",
+        clouddns_url="/cloud",
+    )
+    clients.append(client)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await client.connect()
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == []
+
+
 async def test_remote_resolution_dials_the_resolved_device(
     fake: FakeMiniserver, http: aiohttp.ClientSession, serve: Any, clients: list[Any]
 ) -> None:
@@ -393,7 +414,9 @@ async def test_remote_resolution_dials_the_resolved_device(
     app.router.add_get("/", clouddns)
     target = await serve(app)
     base = f"http://127.0.0.1:{target.port}"
-    client = make_client(fake, http, host="", remote_serial="001122334455", remote_connect_url=base, clouddns_url=base)
+    client = make_client(
+        fake, http, host="", ssl=None, remote_serial=fake.config.serial, remote_connect_url=base, clouddns_url=base
+    )
     clients.append(client)
     await client.connect()
     assert (client.target.host, client.target.port) == ("127.0.0.1", port)

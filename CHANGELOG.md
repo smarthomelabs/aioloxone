@@ -48,6 +48,50 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   now left out. `userUuid` and `deviceUuid` show only a complete uuid or `0`;
   anything else there is `[redacted]`. The documented error values still show.
 
+- **Breaking.** Direct TLS connections to an IP now require a trusted
+  `expected_serial`, including automatic upgrades and redirects. A serial
+  from an HTTP reply could previously determine the certificate name.
+  Without a configured identity the connection stops with
+  `tls-target-no-serial` (NEW-3).
+- **Breaking.** A session with a TLS context and a scheme-less address
+  now starts the first probe over HTTPS on port 443. For a different TLS
+  port, use an explicit HTTPS URL (SL-3).
+- Bootstrap redirects can no longer switch an HTTPS probe or public-key
+  request to HTTP. Redirects that conflict with an explicit TLS context
+  or `ssl=False` fail with `url-choice` before the next request (SL-3).
+- Bootstrap redirects to another origin now stop with `url-choice` when
+  the shared session sets `auth=` or a default `Authorization`, `Cookie` or
+  `Proxy-Authorization` header. To follow these redirects, use a session
+  without those defaults so the second server cannot receive them.
+- If a websocket redirect changes the final TLS mode, the client now
+  closes the socket before login and raises `url-choice` without waiting
+  for a close reply. Redirects that end in the original mode remain
+  undetected (SL-3).
+- When using `remote_serial`, omit `ssl` or pass a TLS context. The client
+  now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
+  Previously this combination disabled certificate checks on HTTPS requests
+  and the secure websocket (NEW-1).
+
+### Fixed
+
+- When a probe offers an automatic TLS upgrade on unsupported firmware,
+  the session reports `firmware-below-floor` before asking for a serial.
+  A configured identity mismatch still takes precedence.
+
+### Breaking / migration
+
+- Pass `expected_serial=` from trusted configuration to `MiniserverClient`
+  and `probe()` for direct connections by IP. `ApiKeyInfo.check_serial()` and
+  the TLS hostname builder ignore colons and ASCII case. A mismatch raises
+  `LoxoneConnectionError` with reason `url-choice` before login. For
+  Remote Connect use only `remote_serial=`. An unusable serial DNS label
+  or combining the two serial options also raises `url-choice`.
+- **Breaking.** In the CLI, `--tls --host <ip>` now stops with
+  `tls-target-no-serial`, even with `--no-verify`. Automatic TLS upgrades
+  at an IP also require a serial. The CLI has no serial option. Set
+  `--host` to a hostname covered by the certificate. See the
+  [TLS migration guide](docs/transport.md#migrating-direct-tls-connections).
+
 ## 0.3.0 - 2026-12-28
 
 ### Added

@@ -70,7 +70,8 @@ _SCHEME_PREFIX: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _DECIMAL: Final = re.compile(r"^\d+$")
 _HOST_FORM_FORBIDDEN: Final = re.compile(r"[\s/\[\]]")
 _CODE_OK: Final[int] = 200
-_REDIRECT_STATUSES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+#: HTTP redirects recognised during resolution and bootstrap (§2.5-§2.6) [P].
+REDIRECT_STATUSES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -214,6 +215,12 @@ def http_url(target: DialTarget, path: str) -> str:
     return f"{target.scheme}://{_bracketed(target.host)}:{target.port}/{path.lstrip('/')}"
 
 
+def _normalise_serial(serial: str) -> str:
+    """Ignore colons and ASCII case (§2.6) [P]. Probe spelling unverified (LC-SECFIX-L1-1)."""
+    compact = serial.replace(":", "")
+    return compact.lower() if compact.isascii() else compact
+
+
 def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMAIN) -> str:
     """Build ``{ip-with-dashes}.{serial}.dyndns.{cloud_domain}`` (transport §2.4) [D v16 p. 11].
 
@@ -225,11 +232,16 @@ def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMA
     ``2001-db8--1`` [P — the document's replace rule, mechanically].
 
     Raises:
-        LoxoneConnectionError: ``reason="dyndns-host-form"`` for a refused input.
+        LoxoneConnectionError: ``reason="dyndns-host-form"`` for a refused host,
+            or ``url-choice`` for an invalid serial label after normalisation (§2.6) [P].
     """
     if _HOST_FORM_FORBIDDEN.search(ip) or not is_ip_address(ip):
         message = "the certificate hostname is built from a bare IP address only"
         raise _configuration(message, reason=ErrorReason.DYNDNS_HOST_FORM)
+    serial = _normalise_serial(serial)
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", serial):
+        message = "the configured serial cannot form a TLS hostname"
+        raise _configuration(message, reason=ErrorReason.URL_CHOICE)
     dashed = ip.replace(".", "-").replace(":", "-")
     return f"{dashed}.{serial}.dyndns.{cloud_domain}"
 
@@ -251,7 +263,7 @@ def tls_dial_target(
 ) -> DialTarget:
     """Rebuild a TLS dial at a bare IP as the dyndns hostname (transport §2.6) [D v16 p. 10-11 + P].
 
-    The single reader of the serial for dialling. A hostname passes through
+    Only a configured serial may supply the DNS label [P]. A hostname passes through
     unchanged, a plain dial keeps its IP, and a TLS dial at a bare IP becomes
     ``dyndns_hostname(ip, serial, cloud_domain)`` under the adopted
     ``cloud_domain`` (or the default) — "certificates cannot be created for
@@ -259,7 +271,8 @@ def tls_dial_target(
 
     Raises:
         LoxoneConnectionError: ``reason="tls-target-no-serial"`` when the dial is
-            TLS at an IP and no serial is known.
+            TLS at an IP without a configured serial, or ``url-choice`` for
+            a serial that cannot form one DNS label.
     """
     host = target.host.strip("[]")
     if not target.tls or not is_ip_address(host):
@@ -334,7 +347,7 @@ def remote_connect_redirect_target(status: int, location: str | None) -> DialTar
         LoxoneConnectionError: ``remote-status-<n>`` for anything but a redirect
             carrying a ``Location``.
     """
-    if status not in _REDIRECT_STATUSES or not location:
+    if status not in REDIRECT_STATUSES or not location:
         raise _remote_status(status)
     return _https_target(location)
 

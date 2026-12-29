@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from ipaddress import IPv4Address
 from typing import Any
 
 import aiohttp
@@ -18,9 +19,10 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
-from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, parse_probe
+from aioloxone.transport.cloud import http_url
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
-from .conftest import InstantClock
+from .conftest import InstantClock, RequestLog
 
 _PROBE = "{'snr': '001122334455', 'version': '17.2.8.28', 'httpsStatus': 1}"
 
@@ -52,6 +54,100 @@ async def test_probe_reads_the_pseudo_json_and_the_final_url(serve: Any, http: a
     assert info == ApiKeyInfo(serial="001122334455", version="17.2.8.28", https_status=1)
     assert final_url.endswith("/jdev/cfg/apiKey")
     assert "001122334455" not in repr(info)
+
+
+def test_serial_comparison_preserves_the_probe_spelling() -> None:
+    """[P] Compare both forms on any transport. Probe spelling unverified (LC-SECFIX-L1-1)."""
+    info = ApiKeyInfo(serial="AB:cd", version="17.0")
+    info.check_serial("abCD")
+    assert info.serial == "AB:cd"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        info.check_serial("AB:ce")
+    assert caught.value.reason == "url-choice"
+
+
+def test_bootstrap_tls_redirects_check_each_hop() -> None:
+    """[P] A later HTTPS hop cannot undo an intervening downgrade (§2.3)."""
+    base = "https://device.invalid/jdev/cfg/apiKey"
+    second = _redirect_url(base, "//relay.invalid/next", tls=True)
+    assert second == "https://relay.invalid/next"
+    assert _redirect_url(second, "/last", tls=True) == "https://relay.invalid/last"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url(second, "http://device.invalid/last", tls=True)
+    assert caught.value.reason == "url-choice"
+
+
+def test_redirect_to_tls_ip_needs_the_configured_serial_before_following() -> None:
+    """[P] An automatic redirect can be the first secure GET (§2.6)."""
+    base = "http://device.invalid/"
+    location = f"https://{IPv4Address(0)}:8443/next?x=1"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url(base, location, tls=None)
+    assert caught.value.reason == "tls-target-no-serial"
+    assert _redirect_url(base, location, tls=None, serial="trusted") == (
+        "https://0-0-0-0.trusted.dyndns.loxonecloud.com:8443/next?x=1"
+    )
+    with pytest.raises(LoxoneConnectionError) as invalid:
+        _redirect_url(base, location, tls=True, serial="two.labels")
+    assert invalid.value.reason == "url-choice"
+
+
+@pytest.mark.parametrize("location", ["https://[", "file:///local", "https://user@device.invalid"])
+def test_unusable_bootstrap_redirect_is_refused(location: str) -> None:
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _redirect_url("https://device.invalid/", location, tls=True)
+    assert caught.value.reason == "url-host"
+
+
+@pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
+@pytest.mark.parametrize("header", ["Authorization", "Cookie", "Proxy-Authorization"])
+async def test_default_authorization_stops_at_an_origin_change(
+    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str, header: str
+) -> None:
+    """[P] A new port is a new origin even after a same-origin redirect (§2.5)."""
+    other = web.Application()
+    other.router.add_get("/last", _answer("unexpected"))
+    destination = await serve(other)
+
+    async def first(_: web.Request) -> web.Response:
+        raise web.HTTPFound(location="/second")
+
+    async def second(request: web.Request) -> web.Response:
+        assert header in request.headers
+        raise web.HTTPFound(location=http_url(destination, "last"))
+
+    app = web.Application()
+    app.router.add_get(f"/{path}", first)
+    app.router.add_get("/second", second)
+    api = await _api(serve, http, app)
+    http.headers[header.lower()] = "synthetic"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text(path)
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == [f"/{path}", "/second"]
+    assert http.headers[header] == "synthetic"
+
+
+@pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
+async def test_plain_mode_refuses_a_tls_redirect_before_following_it(
+    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str
+) -> None:
+    """[P] Each hop must respect §2.3, even after a relative redirect."""
+
+    async def first(_: web.Request) -> web.Response:
+        raise web.HTTPFound(location="/second")
+
+    async def second(request: web.Request) -> web.Response:
+        raise web.HTTPTemporaryRedirect(str(request.url.with_scheme("https")))
+
+    app = web.Application()
+    app.router.add_get(f"/{path}", first)
+    app.router.add_get("/second", second)
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text(path)
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == [f"/{path}", "/second"]
 
 
 async def test_a_transport_failure_is_retried_then_succeeds(serve: Any, http: aiohttp.ClientSession) -> None:

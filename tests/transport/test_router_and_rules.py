@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+
 import pytest
 
-from aioloxone.errors import LoxoneConnectionError
+from aioloxone.errors import LoxoneConnectionError, LoxoneUnsupportedError
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
 from aioloxone.transport.cloud import DialTarget, parse_url
 from aioloxone.transport.http import ApiKeyInfo
@@ -112,7 +114,9 @@ def _probe(https_status: int | None = None) -> ApiKeyInfo:
     return ApiKeyInfo(serial="001122334455", version="17.0", https_status=https_status)
 
 
-def _plan(text: str, ssl: object, https_status: int | None, final_url: str | None = None) -> DialTarget:
+def _plan(
+    text: str, ssl: object, https_status: int | None, final_url: str | None = None, *, serial: str | None = None
+) -> DialTarget:
     address = parse_url(text)
     probed = DialTarget(scheme=address.scheme, host=address.host, port=address.port)
     final = final_url or f"{address.scheme}://{address.host}:{address.port}/jdev/cfg/apiKey"
@@ -122,7 +126,7 @@ def _plan(text: str, ssl: object, https_status: int | None, final_url: str | Non
         probed=probed,
         probe=_probe(https_status),
         final_url=final,
-        serial=None,
+        serial=serial,
         resolved=False,
     )
     return plan.target
@@ -132,9 +136,46 @@ def test_port_443_without_a_scheme_and_no_probe_signal_stays_plain() -> None:
     assert _plan("192.0.2.10:443", None, None) == DialTarget(scheme="http", host="192.0.2.10", port=443)
 
 
-def test_https_status_1_upgrades_a_no_choice_address() -> None:
-    target = _plan("192.0.2.10", None, 1)
+def test_plain_probe_cannot_choose_the_tls_name() -> None:
+    """[P] A plain reply cannot provide the serial for a TLS upgrade (§2.6)."""
+    address = "192.0.2.10"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _plan(address, None, 1)
+    assert caught.value.reason == "tls-target-no-serial"
+    target = _plan(address, None, 1, serial=_probe().serial)
     assert target == DialTarget(scheme="https", host="192-0-2-10.001122334455.dyndns.loxonecloud.com", port=443)
+
+
+def test_a_mismatched_serial_is_refused_without_echoing_either_value() -> None:
+    expected = "different"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _plan("device.invalid", None, 1, serial=expected)
+    assert caught.value.reason == "url-choice"
+    assert expected not in str(caught.value)
+    assert _probe().serial not in str(caught.value)
+
+
+def test_identity_then_firmware_before_a_tls_upgrade() -> None:
+    """[P] Report unsupported firmware before a missing TLS label (§3.6 row 11)."""
+    address = parse_url(str(IPv4Address(0)))
+
+    def dial(serial: str | None) -> None:
+        plan_dial(
+            address=address,
+            ssl=None,
+            probed=DialTarget(scheme="http", host=address.host, port=address.port),
+            probe=ApiKeyInfo(serial="reported", version="9.0.0.0", https_status=1),
+            final_url=f"http://{address.host}/jdev/cfg/apiKey",
+            serial=serial,
+            resolved=False,
+        )
+
+    with pytest.raises(LoxoneConnectionError) as mismatch:
+        dial("different")
+    assert mismatch.value.reason == "url-choice"
+    with pytest.raises(LoxoneUnsupportedError) as unsupported:
+        dial(None)
+    assert unsupported.value.reason == "firmware-below-floor"
 
 
 def test_an_explicit_plain_choice_overrides_the_probe() -> None:
@@ -165,8 +206,20 @@ def test_an_expired_certificate_warns_and_stays_plain() -> None:
 def test_a_redirect_is_adopted_and_its_scheme_decides() -> None:
     target = _plan("192.0.2.10", None, 1, final_url="http://192.0.2.55:1900/jdev/cfg/apiKey")
     assert target == DialTarget(scheme="http", host="192.0.2.55", port=1900)
-    tls = _plan("192.0.2.10", None, None, final_url="https://198.51.100.7:443/jdev/cfg/apiKey")
+    redirected = "https://198.51.100.7:443/jdev/cfg/apiKey"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _plan("device.invalid", None, None, final_url=redirected)
+    assert caught.value.reason == "tls-target-no-serial"
+    tls = _plan("device.invalid", None, None, final_url=redirected, serial=_probe().serial)
     assert tls.host == "198-51-100-7.001122334455.dyndns.loxonecloud.com"
+
+
+@pytest.mark.parametrize(("address", "ssl"), [("https://device.invalid", None), ("device.invalid", True)])
+def test_a_plain_redirect_cannot_override_explicit_tls(address: str, *, ssl: bool | None) -> None:
+    """[P] Apply §2.3 before adopting the redirect under §2.5."""
+    with pytest.raises(LoxoneConnectionError) as caught:
+        _plan(address, ssl, None, final_url="http://other.invalid/jdev/cfg/apiKey")
+    assert caught.value.reason == "url-choice"
 
 
 def test_the_tls_upgrade_port_is_the_https_default() -> None:
