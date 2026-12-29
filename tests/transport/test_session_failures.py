@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -34,8 +34,9 @@ from aioloxone.errors import (
 from aioloxone.protocol import auth as auth_module
 from aioloxone.protocol.auth import Authenticated, AuthMachine, Emit
 from aioloxone.protocol.framing import MessageType
-from aioloxone.structure import REDACTION
+from aioloxone.structure import REDACTION, parse_structure
 from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
+from aioloxone.transport import MiniserverClient
 from aioloxone.transport import session as session_module
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor
 from aioloxone.transport.websocket import WebsocketChannel
@@ -258,9 +259,8 @@ async def test_no_refresh_runs_while_the_file_is_outstanding(
 # ---------------------------------------------------------------- credential text states
 
 
-async def test_credential_text_states_are_never_cached_or_delivered_raw(
-    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
-) -> None:
+def _structure_with_reader() -> dict[str, Any]:
+    """Return the default structure plus one NFC reader with a ``lastcode`` state."""
     structure = default_structure()
     room = next(iter(structure["rooms"]))
     structure["controls"][NFC_UUID] = {
@@ -271,7 +271,13 @@ async def test_credential_text_states_are_never_cached_or_delivered_raw(
         "isSecured": False,
         "states": {"lastcode": NFC_CODE_UUID},
     }
-    fake = await fake_factory(spec_config(structure=structure, states=default_states()))
+    return structure
+
+
+async def test_credential_text_states_are_never_cached_or_delivered_raw(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    fake = await fake_factory(spec_config(structure=_structure_with_reader(), states=default_states()))
     client = make_client(fake, http)
     clients.append(client)
     values: list[StateValue] = []
@@ -292,13 +298,47 @@ async def test_credential_text_states_are_never_cached_or_delivered_raw(
     assert all(secret_code != str(state.value) for state in client._states.values())
 
 
+async def test_a_credential_on_the_value_table_is_never_cached_or_delivered_raw(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Contract ordering guarantee 5: the rule is the state's, not the table's that carries it."""
+    fake = await fake_factory(spec_config(structure=_structure_with_reader(), states=default_states()))
+    client = make_client(fake, http)
+    clients.append(client)
+    values: list[StateValue] = []
+    client.subscribe(NFC_CODE_UUID, values.append)
+    await client.connect()
+    await client.start_updates()
+    fake.push(NFC_CODE_UUID, 135790.0)
+    await eventually(lambda: bool(values))
+    assert [value.value for value in values] == [REDACTION]
+    assert values[0].confirmed
+    snapshot = client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[NFC_CODE_UUID].value == REDACTION
+
+
+@pytest.mark.parametrize("raw", ["135790", 135790.0])
+async def test_a_value_cached_before_its_structure_is_redacted_when_the_structure_is_applied(
+    http: aiohttp.ClientSession, raw: float | str
+) -> None:
+    """SR-7.1: the structure classifies a state, so applying one classifies what is cached already."""
+    client = MiniserverClient(http, "http://127.0.0.1", user="u", password="p", ssl=False)
+    received = datetime.now(UTC)
+    await client._apply_state(NFC_CODE_UUID, StateValue(value=raw, ts=received, confirmed=True))
+    await client._apply_state(NFC_UUID, StateValue(value=1.5, ts=received, confirmed=True))
+    client._apply_structure(parse_structure(_structure_with_reader()))
+    assert client._states == {
+        NFC_CODE_UUID: StateValue(value=REDACTION, ts=received, confirmed=True),
+        NFC_UUID: StateValue(value=1.5, ts=received, confirmed=True),  # any other state stays as it was
+    }
+
+
 # ---------------------------------------------------------------- one floor, two readers
 
 
 @pytest.mark.parametrize("version", ["9.3.2.20", "10.1.9.0", "10.2.0.0", "17.0.9.42"])
 def test_the_two_firmware_floor_refusals_agree(version: str) -> None:
-    from datetime import UTC, datetime
-
     from aioloxone.structure import parse_firmware_version
 
     transport_refuses = False

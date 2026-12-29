@@ -47,7 +47,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from aioloxone.contract import (
     AuthRequired,
@@ -706,14 +706,13 @@ class FakeClient:
         self._device_states[uuid] = float(value)
         if not self._stream_armed:
             return
-        self._apply_state(uuid, StateValue(value=float(value), ts=datetime.now(UTC), confirmed=True))
+        self._apply_state(uuid, float(value))
 
     def push_text(self, uuid: str, text: str, *, icon_uuid: str = DEFAULT_ICON_UUID) -> None:
         """Set a text state and deliver it with ``icon_uuid`` (§5.2, protocol §5.1).
 
-        The text is redacted through the structure's own rule before it is
-        stored or delivered (structure.md SR-7.2), exactly as the transport does
-        it — so a credential-bearing text state is never delivered raw.
+        The text event carries the value as it was stored, so a credential is
+        redacted in both (:meth:`_apply_state`).
 
         Before ``start_updates()`` it sets the store and keeps the icon only,
         like :meth:`push` (§12.4); the arming text table then carries both.
@@ -722,10 +721,8 @@ class FakeClient:
         self._text_icons[uuid] = icon_uuid
         if not self._stream_armed:
             return
-        delivered = self._parsed.index.redact_value(uuid, text)
-        redacted = delivered if isinstance(delivered, str) else json.dumps(delivered)
-        self._apply_state(uuid, StateValue(value=redacted, ts=datetime.now(UTC), confirmed=True))
-        self._post_event(TextStateEvent(uuid=uuid, icon_uuid=icon_uuid, text=redacted))
+        applied = self._apply_state(uuid, text)
+        self._post_event(TextStateEvent(uuid=uuid, icon_uuid=icon_uuid, text=cast("str", applied.value)))
 
     def feed(self, uuid: str, value: float | str) -> None:
         """Set a state **without** delivering it — never a broadcast under a misleading name (§5.2)."""
@@ -1105,13 +1102,24 @@ class FakeClient:
         if announce:
             self._post_event(ConnectionChanged(state=state, reason=reason, close_code=close_code))
 
-    def _apply_state(self, uuid: str, value: StateValue) -> None:
-        """Store one confirmed value, settle the read-backs waiting on it, and deliver it (§5.2)."""
+    def _apply_state(self, uuid: str, raw: float | str) -> StateValue:
+        """Store one confirmed value, settle the read-backs waiting on it, and deliver it (§5.2).
+
+        The value is redacted through the structure's own rule first (structure.md
+        SR-7.2), exactly as the transport does it: a credential-bearing state is
+        never delivered raw, on the text table or on the value table. Returns the
+        value as it was stored.
+        """
+        shown = self._parsed.index.redact_value(uuid, raw)
+        value = StateValue(
+            value=shown if isinstance(shown, str | float) else json.dumps(shown), ts=datetime.now(UTC), confirmed=True
+        )
         self._states[uuid] = value
         for waiter in self._verify_waiters.get(uuid, []):
             if not waiter.done():
                 waiter.set_result(value)
         self._post("state", uuid, value)
+        return value
 
     def _post_event(self, event: SessionEvent) -> None:
         """Queue one event for the event subscribers and its filtered view (transport §4.4.1)."""

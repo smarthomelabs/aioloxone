@@ -1807,8 +1807,13 @@ class MiniserverClient:
             self._file_waiter = None
 
     def _apply_structure(self, structure: Structure) -> None:
-        """Apply a parsed structure and index its controls by both addresses."""
+        """Apply a parsed structure and index its controls by both addresses.
+
+        The structure decides which states are credentials, so the values cached
+        under the previous one, or under none, are classified again.
+        """
         self._structure = structure
+        self._states = {uuid: self._redacted(uuid, value) for uuid, value in self._states.items()}
         index: dict[str, Control] = {}
         for control in structure.all_controls.values():
             index[control.uuid] = control
@@ -2021,28 +2026,31 @@ class MiniserverClient:
             return
         if isinstance(table, TextTable):
             for text_entry, event in zip(table.entries, events, strict=True):
-                text = self._redacted_text(text_entry.uuid, text_entry.text)
-                await self._apply_state(text_entry.uuid, StateValue(value=text, ts=received, confirmed=True))
+                value = StateValue(value=text_entry.text, ts=received, confirmed=True)
+                applied = await self._apply_state(text_entry.uuid, value)
                 if self._delivering:
-                    await self._emit(replace(cast("TextStateEvent", event), text=text))
+                    await self._emit(replace(cast("TextStateEvent", event), text=cast("str", applied.value)))
             return
         if self._delivering:
             for event in events:
                 await self._emit(cast("SessionEvent", event))
 
-    def _redacted_text(self, uuid: str, text: str) -> str:
-        """Redact a credential-bearing text state before it is cached or delivered.
+    def _redacted(self, uuid: str, state: StateValue) -> StateValue:
+        """Return ``state`` with a credential value redacted, whichever table carried it.
 
         Owner ruling 2026-11-10: the transport is the step; the rule is the
         structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
         never a second rule set here. An element-wise redacted value (the NFC
-        learn result) is delivered as its JSON text.
+        learn result) is delivered as its JSON text. Without a structure nothing
+        is classified yet: :meth:`_apply_structure` redacts what was cached.
         """
         structure = self._structure
         if structure is None:
-            return text
-        redacted = structure.index.redact_value(uuid, text)
-        return redacted if isinstance(redacted, str) else json.dumps(redacted)
+            return state
+        redacted = structure.index.redact_value(uuid, state.value)
+        if redacted is state.value:
+            return state
+        return replace(state, value=redacted if isinstance(redacted, str) else json.dumps(redacted))
 
     def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
         """Record a table that completed after ``enablebinstatusupdate`` was sent (transport §3.5).
@@ -2067,14 +2075,20 @@ class MiniserverClient:
         if initial_tables_complete(acked=True, arrived=arrived, now=now, window=self._tables_window):
             self._tables_done.set()
 
-    async def _apply_state(self, uuid: str, value: StateValue) -> None:
-        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1)."""
+    async def _apply_state(self, uuid: str, value: StateValue) -> StateValue:
+        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1).
+
+        Every state passes here, so this is where a credential value is redacted
+        (contract ordering guarantee 5). Returns the value as it was stored.
+        """
+        value = self._redacted(uuid, value)
         self._states[uuid] = value
         for waiter in self._verify_waiters.pop(uuid, []):
             if not waiter.done():
                 waiter.set_result(value)
         if self._delivering:
             self._enqueue(_StateDelivery(uuid, value))
+        return value
 
     # ------------------------------------------------------------- dispatch (transport §4.4)
 

@@ -19,6 +19,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   buffer no longer shows its contents. A reply can carry a token or a key, and
   recorded frames are not anonymised yet. The fields themselves are unchanged;
   only `repr()` leaves them out.
+- The NFC Code Touch credential states (`lastcode`, `lasttag`, `events`,
+  `nfcLearnResult`, `lastid`) are now redacted when the Miniserver sends them as
+  a number too. Before, only the text form was replaced by `[redacted]`; a
+  numeric one reached state callbacks and `snapshot()`. `FakeClient` does the
+  same.
 
 ## 0.3.0 - 2026-12-28
 
