@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import importlib.metadata
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -256,6 +258,53 @@ def test_the_extracted_sdist_runs_its_own_tests(tmp_path: Path) -> None:
 def test_content_gate_terms_are_the_citation_lint_terms() -> None:
     """A path hit is a *name* the citation lint flags: the two lists may not drift."""
     assert _contents().FORBIDDEN_TERMS == _citations().TERMS
+
+
+def _write_gate_archives(dist: Path, corpus_file: str, meta: bytes | None) -> None:
+    """Write the smallest archives that exercise the provenance gate."""
+    files = {corpus_file: b"{}\n"}
+    if meta is not None:
+        files[f"{corpus_file.rsplit('/', 1)[0]}/meta.json"] = meta
+    sdist = dist / "aioloxone-0.0.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for path, data in files.items():
+            member = tarfile.TarInfo(f"aioloxone-0.0.0/{path}")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    wheel = dist / "aioloxone-0.0.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("aioloxone/__init__.py", b"")
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        (b'{"source":"synthetic"}', False),
+        (b'{"source":"recorded"}', True),
+        (b'{"source":"unknown"}', True),
+        (b"not json", True),
+        (None, True),
+    ],
+)
+def test_package_gate_requires_synthetic_corpus_provenance(
+    tmp_path: Path, meta: bytes | None, *, expected: bool
+) -> None:
+    """[P] Every shipped corpus entry declares synthetic provenance in the archive."""
+    contents = _contents()
+    _write_gate_archives(tmp_path, "tests/corpus/house-x/frames.jsonl", meta)
+    report = contents.check(tmp_path)
+    assert bool(report.offenders) is expected
+    if expected:
+        assert any("house-x" in offender for offender in report.offenders)
+
+
+def test_package_gate_checks_recorded_fixture_provenance(tmp_path: Path) -> None:
+    """[P] The recorded-fixture directory is inspected inside the sdist too."""
+    contents = _contents()
+    _write_gate_archives(tmp_path, "tests/fixtures/recorded/cap-x/frames.jsonl", b'{"source":"recorded"}')
+    sdist = next(tmp_path.glob("aioloxone-*.tar.gz"))
+    issues = contents.corpus_provenance(sdist)
+    assert any("source is not synthetic" in issue for issue in issues)
 
 
 def test_content_gate_has_no_exception_left() -> None:

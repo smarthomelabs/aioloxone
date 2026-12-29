@@ -1,0 +1,19 @@
+SECFIX-L4 SL-13 owner patch: keep recorded fixture evidence out of the sdist.
+
+Base: `d3d73688ba3396091d071f47f30886d61639a214`.
+``pyproject.toml`` is owner-only, so this patch is delivered but not applied.
+
+```diff
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -136,7 +136,8 @@
+ exclude = [
+     "/tests/provenance",
+     "/tests/meta",
+     "/tests/r3",
+     "/tests/test_check_coverage.py",
+     "/tests/corpus/house-2026-11-11",
++    "/tests/fixtures/recorded",
+ ]
+```

@@ -38,6 +38,7 @@ Exit codes: ``0`` clean, ``1`` a forbidden path is inside, ``2`` a usage error
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tarfile
 import zipfile
@@ -68,7 +69,13 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     # Finding L-M10: a real-house recording stays in the repository (rule 9)
     # but never ships; its value table places the house.
     "tests/corpus/house-2026-11-11",
+    # Recorded fixtures are immutable evidence, never package content (rule 9).
+    "tests/fixtures/recorded",
 )
+
+#: Every directory below these prefixes is a corpus entry and must carry
+#: synthetic provenance in the archive itself [P].
+CORPUS_PREFIXES: tuple[str, ...] = ("tests/corpus", "tests/fixtures/recorded")
 
 #: Mirrors ``scripts/provenance/citations.py::TERMS``; pinned by a test.
 FORBIDDEN_TERMS: tuple[str, ...] = (
@@ -128,6 +135,64 @@ def strip_root(path: str, root: str) -> str:
     if path.startswith(prefix):
         return path[len(prefix) :]
     return path
+
+
+def _corpus_path(path: str) -> tuple[str, str, str] | None:
+    """Return ``(prefix, entry, relative path)`` for a corpus payload."""
+    parts = path.split("/")
+    for prefix in CORPUS_PREFIXES:
+        prefix_parts = prefix.split("/")
+        if len(parts) > len(prefix_parts) + 1 and parts[: len(prefix_parts)] == prefix_parts:
+            return prefix, parts[len(prefix_parts)], "/".join(parts[len(prefix_parts) + 1 :])
+    return None
+
+
+def _archive_read(archive: Path, path: str) -> bytes:
+    """Read one regular file from either supported archive shape."""
+    try:
+        if archive.name.endswith(".tar.gz"):
+            root = archive.name.removesuffix(".tar.gz")
+            with tarfile.open(archive) as tar:
+                for member in tar.getmembers():
+                    if member.isfile() and strip_root(member.name, root) == path:
+                        extracted = tar.extractfile(member)
+                        if extracted is not None:
+                            return extracted.read()
+        elif archive.name.endswith(".whl"):
+            with zipfile.ZipFile(archive) as archive_zip:
+                return archive_zip.read(path)
+    except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
+        message = f"cannot read {archive}: {exc}"
+        raise ArchiveError(message) from exc
+    message = f"{archive}: missing {path}"
+    raise ArchiveError(message)
+
+
+def corpus_provenance(archive: Path) -> list[str]:
+    """Return provenance offenders for every corpus entry in *archive* [P]."""
+    entries: dict[str, str | None] = {}
+    for path in archive_members(archive):
+        parsed = _corpus_path(path)
+        if parsed is None:
+            continue
+        prefix, entry, relative = parsed
+        key = f"{prefix}/{entry}"
+        entries.setdefault(key, None)
+        if relative == "meta.json":
+            entries[key] = path
+    issues: list[str] = []
+    for entry, meta_path in entries.items():
+        if meta_path is None:
+            issues.append(f"{archive.name}: {entry}: missing meta.json")
+            continue
+        try:
+            document = json.loads(_archive_read(archive, meta_path))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            issues.append(f"{archive.name}: {entry}: unreadable meta.json")
+            continue
+        if not isinstance(document, dict) or document.get("source") != "synthetic":
+            issues.append(f"{archive.name}: {entry}: source is not synthetic")
+    return issues
 
 
 def is_forbidden(path: str) -> str | None:
@@ -197,9 +262,12 @@ def check(dist: Path) -> Report:
         message = f"no {WHEEL_GLOB} in {dist}: an sdist alone cannot prove the wheel is clean"
         raise ArchiveError(message)
     archives = [*sdists, *wheels]
+    offenders = [f"{archive.name}: {path}" for archive in archives for path in offending(archive)]
+    for archive in archives:
+        offenders.extend(corpus_provenance(archive))
     return Report(
         listing=tuple(summary(archive) for archive in archives),
-        offenders=tuple(f"{archive.name}: {path}" for archive in archives for path in offending(archive)),
+        offenders=tuple(offenders),
         exceptions=tuple(f"{archive.name}: {path}" for archive in archives for path in allowed(archive)),
     )
 
