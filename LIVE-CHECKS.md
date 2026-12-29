@@ -36,6 +36,24 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
 
 ## Open
 
+### LC-SECFIX-L1-1. How does `apiKey` spell the serial? (owner, read-only, non-blocking)
+
+- **Helper:** `_normalise_serial` in `src/aioloxone/transport/cloud.py` (§2.6).
+- **Tests that depend on it:** `tests/transport/test_http.py::test_serial_comparison_preserves_the_probe_spelling`
+  and transport vectors `tls-target-006` through `009`.
+- **The doubt:** [O] `cfg/api` and `msInfo.serialNr` differ in colon usage.
+  [I] The separate `jdev/cfg/apiKey` field `snr` may also differ in case or colons.
+- **Observe first (read-only):** During a normal connection, inspect the
+  probe locally. Record only whether it uses colons and upper or lower case.
+- **Test (owner runs it):** 1. Compare the probe with the trusted device
+  serial locally. 2. Remove colons and lowercase ASCII letters in each.
+  Report only the format, match outcome, generation and firmware.
+- **Pass:** The two nonempty values agree after these steps.
+- **Fail:** A different spelling remains. Review the separator rule in
+  the helper against the observed format before accepting it.
+- **Why it matters:** A spelling difference can prevent a direct TLS connection.
+- **Result:** open
+
 ### LC-L.1-1. Does `/jdev/sys/info` answer the HTTP token form, and does anything refuse an unauthenticated GET? — owner, read-only (one Gen 2, one Gen 1 wanted)
 
 - **Helper:** `sys_info_url` — the one place `transport/reads.py` assembles

@@ -44,7 +44,15 @@ from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_htm
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
-from aioloxone.transport.cloud import REDIRECT_STATUSES, DialTarget, http_url, parse_url, tls_dial_target
+from aioloxone.transport.cloud import (
+    REDIRECT_STATUSES,
+    DialTarget,
+    _normalise_serial,
+    apply_redirect_target,
+    http_url,
+    parse_url,
+    tls_dial_target,
+)
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -146,7 +154,10 @@ class ApiKeyInfo:
 
     def check_serial(self, expected_serial: str | None) -> None:
         """Raise ``url-choice`` on a direct probe identity mismatch (§2.6) [P]."""
-        if expected_serial is not None and self.serial != expected_serial:
+        if expected_serial is None:
+            return
+        expected = _normalise_serial(expected_serial)
+        if not expected or _normalise_serial(self.serial) != expected:
             message = "the Miniserver does not match the configured serial"
             raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
 
@@ -336,9 +347,16 @@ class HttpApi:
                     location = response.headers.get("Location") or response.headers.get("URI")
                     if response.status not in REDIRECT_STATUSES or not location:
                         return response.status, await response.text(errors="replace"), str(response.url)
+                    base = str(response.url)
                     url = _redirect_url(
-                        str(response.url), location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain
+                        base, location, tls=tls, serial=self._serial, cloud_domain=self.target.cloud_domain
                     )
+                    # A fresh GET reapplies session defaults. Never mutate the caller's headers (§2.5) [P].
+                    if ("Authorization" in self._session.headers or self._session.auth is not None) and (
+                        apply_redirect_target(base) != apply_redirect_target(url)
+                    ):
+                        message = "cannot follow a bootstrap redirect with session authorization across origins"
+                        raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
         message = "too many bootstrap redirects"
         raise aiohttp.ClientError(message)
 

@@ -26,8 +26,9 @@ from `--username` or `LOXONE_USERNAME`. Use a read-only Miniserver user.
 | `--verify` / `--no-verify` | verify the TLS certificate (default), or accept a self-signed one |
 
 [P] For TLS, set `--host` to a hostname covered by the certificate.
-The CLI has no configured serial, so a bare IP raises
-`tls-target-no-serial` when TLS is requested or selected automatically.
+The CLI has no serial option. `--tls --host <ip>` raises
+`tls-target-no-serial` even with `--no-verify`. Automatic TLS upgrades
+at an IP also require a serial.
 See [migrating direct TLS connections](transport.md#migrating-direct-tls-connections).
 
 Every subcommand that logs in removes its token from the Miniserver

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+
 import pytest
 
-from aioloxone.errors import LoxoneConnectionError
+from aioloxone.errors import LoxoneConnectionError, LoxoneUnsupportedError
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
 from aioloxone.transport.cloud import DialTarget, parse_url
 from aioloxone.transport.http import ApiKeyInfo
@@ -151,6 +153,29 @@ def test_a_mismatched_serial_is_refused_without_echoing_either_value() -> None:
     assert caught.value.reason == "url-choice"
     assert expected not in str(caught.value)
     assert _probe().serial not in str(caught.value)
+
+
+def test_identity_then_firmware_before_a_tls_upgrade() -> None:
+    """[P] Report unsupported firmware before a missing TLS label (§3.6 row 11)."""
+    address = parse_url(str(IPv4Address(0)))
+
+    def dial(serial: str | None) -> None:
+        plan_dial(
+            address=address,
+            ssl=None,
+            probed=DialTarget(scheme="http", host=address.host, port=address.port),
+            probe=ApiKeyInfo(serial="reported", version="9.0.0.0", https_status=1),
+            final_url=f"http://{address.host}/jdev/cfg/apiKey",
+            serial=serial,
+            resolved=False,
+        )
+
+    with pytest.raises(LoxoneConnectionError) as mismatch:
+        dial("different")
+    assert mismatch.value.reason == "url-choice"
+    with pytest.raises(LoxoneUnsupportedError) as unsupported:
+        dial(None)
+    assert unsupported.value.reason == "firmware-below-floor"
 
 
 def test_an_explicit_plain_choice_overrides_the_probe() -> None:

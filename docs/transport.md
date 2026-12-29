@@ -32,9 +32,10 @@ For another TLS port use an explicit HTTPS URL, or the standalone probe's
 `port=` override.
 
 If you connect by IP, pass `expected_serial=` from trusted configuration
-to both calls. Copy the device serial exactly. The client builds the TLS
-hostname before the first secure request, including redirects and automatic
-upgrades. A missing serial at that point raises `tls-target-no-serial`.
+to both calls. Colons and ASCII case do not affect the comparison or the
+TLS hostname. The client builds that name before the first secure
+request, including redirects and automatic upgrades. A missing serial
+at that point raises `tls-target-no-serial`.
 You can also configure a hostname covered by the device certificate.
 
 ```python
@@ -47,7 +48,7 @@ client = MiniserverClient(
 ```
 
 Never take `trusted_serial` from an unauthenticated discovery response.
-Every direct probe must match the configured value exactly or the client
+Every direct probe must match the configured identity or the client
 raises `url-choice` before requesting the public key. An automatic HTTP
 probe can still select plain transport. Use an explicit HTTPS URL or
 TLS context if your application requires TLS.
@@ -355,7 +356,7 @@ Pass `remote_serial=` to dial through Loxone's cloud. [P] Omit
 `expected_serial` and use the default verification or a TLS context.
 Combining `remote_serial` with `expected_serial` or `ssl=False` raises
 `url-choice` before resolution. The target is resolved
-before the websocket (which follows no redirects): Remote Connect's
+before opening the websocket. The client tries Remote Connect's
 `getip` JSON first, then its 307 form, then CloudDNS. A TLS target at a bare
 IP is rebuilt as `{ip-with-dashes}.{serial}.dyndns.loxonecloud.com` (or the
 adopted `DataCenter` domain) so the certificate matches. `client.target` is
@@ -364,8 +365,16 @@ to the same device from it, never from your own host string.
 
 [P] Each bootstrap redirect is checked before the next request. An HTTPS
 downgrade or a TLS redirect with `ssl=False` raises `url-choice`.
+A session with default HTTP authorization also refuses a change of scheme,
+host or effective port with `url-choice`. Use a session without default
+authorization if bootstrap must redirect to another origin.
 The session adopts the final permitted probe URL's scheme, host and port
 for the websocket [I, F#11].
+
+[P] aiohttp may follow redirects during the websocket handshake. If the
+final socket uses a different TLS mode, the client closes it and raises
+`url-choice` before key exchange. This cannot detect a `wss` to `wss`
+redirect or any intermediate hop.
 
 ## Errors
 

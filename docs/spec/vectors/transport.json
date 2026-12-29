@@ -745,6 +745,42 @@
       "expect": { "scheme": "https", "host": "2001-db8--1.001122334455.dyndns.loxonecloud.cn", "port": 443 }
     },
     {
+      "id": "tls-target-006",
+      "source": "[P transport.md 2.6] Ignore colons and case for direct identity and the TLS label (LC-SECFIX-L1-1)",
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "ab:CD" },
+        "plain_probe": { "serial": "ABcd", "https_status": 1 }
+      },
+      "expect": { "scheme": "https", "host": "198-51-100-7.abcd.dyndns.loxonecloud.com", "port": 443 }
+    },
+    {
+      "id": "tls-target-007",
+      "source": "[P transport.md 2.6] Ignore colons and case for direct identity and the TLS label (LC-SECFIX-L1-1)",
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "ABCD" },
+        "plain_probe": { "serial": "ab:cd", "https_status": 1 }
+      },
+      "expect": { "scheme": "https", "host": "198-51-100-7.abcd.dyndns.loxonecloud.com", "port": 443 }
+    },
+    {
+      "id": "tls-target-008",
+      "source": "[P transport.md 2.6] Ignore colons and case for direct identity and the TLS label (LC-SECFIX-L1-1)",
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "AB:CD" },
+        "plain_probe": { "serial": "AB:CD", "https_status": 1 }
+      },
+      "expect": { "scheme": "https", "host": "198-51-100-7.abcd.dyndns.loxonecloud.com", "port": 443 }
+    },
+    {
+      "id": "tls-target-009",
+      "source": "[P transport.md 2.6] Ignore colons and case for direct identity and the TLS label (LC-SECFIX-L1-1)",
+      "given": {
+        "tls_dial_target": { "scheme": "https", "host": "198.51.100.7", "port": 443, "serial": "abcd" },
+        "plain_probe": { "serial": "ABCD", "https_status": 1 }
+      },
+      "expect": { "scheme": "https", "host": "198-51-100-7.abcd.dyndns.loxonecloud.com", "port": 443 }
+    },
+    {
       "id": "direct-001",
       "source": "[P transport.md 2.6] A direct serial mismatch stops bootstrap even when the caller supplied a hostname",
       "given": {

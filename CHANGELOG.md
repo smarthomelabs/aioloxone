@@ -21,19 +21,36 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - Bootstrap redirects can no longer switch an HTTPS probe or public-key
   request to HTTP. Redirects that conflict with an explicit TLS context
   or `ssl=False` fail with `url-choice` before the next request (SL-3).
+- Bootstrap redirects to another origin now stop with `url-choice` when
+  the shared session has default HTTP authorization. This prevents a
+  second server from receiving those credentials.
+- If a websocket redirect changes the final TLS mode, the client now
+  closes the socket before login and raises `url-choice`. Redirects that
+  end in the original mode remain undetected (SL-3).
 - When using `remote_serial`, omit `ssl` or pass a TLS context. The client
   now refuses `ssl=False` with `url-choice` before contacting Remote Connect.
   Previously this combination disabled certificate checks on HTTPS requests
   and the secure websocket (NEW-1).
 
+### Fixed
+
+- When a probe offers an automatic TLS upgrade on unsupported firmware,
+  the session reports `firmware-below-floor` before asking for a serial.
+  A configured identity mismatch still takes precedence.
+
 ### Breaking / migration
 
 - Pass `expected_serial=` from trusted configuration to `MiniserverClient`
-  and `probe()` for direct connections by IP. Each probe checks the exact
-  value with `ApiKeyInfo.check_serial()`. A mismatch raises
+  and `probe()` for direct connections by IP. `ApiKeyInfo.check_serial()` and
+  the TLS hostname builder ignore colons and ASCII case. A mismatch raises
   `LoxoneConnectionError` with reason `url-choice` before login. For
-  Remote Connect use only `remote_serial=`. For the CLI use a hostname
-  covered by the certificate. See the [TLS migration guide](docs/transport.md#migrating-direct-tls-connections).
+  Remote Connect use only `remote_serial=`. An unusable serial DNS label
+  or combining the two serial options also raises `url-choice`.
+- **Breaking.** In the CLI, `--tls --host <ip>` now stops with
+  `tls-target-no-serial`, even with `--no-verify`. Automatic TLS upgrades
+  at an IP also require a serial. The CLI has no serial option. Set
+  `--host` to a hostname covered by the certificate. See the
+  [TLS migration guide](docs/transport.md#migrating-direct-tls-connections).
 
 ## 0.3.0 - 2026-12-28
 

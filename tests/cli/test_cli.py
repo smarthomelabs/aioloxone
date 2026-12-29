@@ -12,6 +12,7 @@ import os
 import stat
 import subprocess
 import sys
+from ipaddress import IPv4Address
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -104,6 +105,23 @@ def test_the_tls_flags_choose_the_scheme_and_the_ssl_argument() -> None:
     assert host("--no-tls") == ("192.0.2.10:80", False)
     assert host("--tls") == ("https://192.0.2.10:443", None)  # m29: --tls without --port means 443
     assert host("--no-tls", "--port", "8080") == ("192.0.2.10:8080", False)
+
+
+def test_cli_breaking_notice() -> None:
+    """[P] Keep the CLI migration warning with the TLS change, including after release."""
+    changelog = (Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
+    terms = ("Breaking", "CLI", "--tls --host <ip>", "--no-verify", "tls-target-no-serial")
+    assert any(all(term in item for term in terms) for item in changelog.split("\n- "))
+
+
+@pytest.mark.parametrize("verify", ["--verify", "--no-verify"])
+async def test_cli_tls_at_an_ip_requires_a_serial(
+    password: None, capsys: pytest.CaptureFixture[str], verify: str
+) -> None:
+    """[P] The CLI has no serial option, even with certificate verification off (§2.6)."""
+    status = await run(["info", "--host", str(IPv4Address(0)), "--username", "u", "--tls", verify])
+    assert status == 1
+    assert "tls-target-no-serial" in capsys.readouterr().err
 
 
 def test_the_username_falls_back_to_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

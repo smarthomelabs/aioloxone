@@ -133,7 +133,7 @@ from aioloxone.transport.cloud import (
     tls_dial_target,
     ws_url,
 )
-from aioloxone.transport.http import ApiKeyInfo, HttpApi, Sleep, check_firmware_floor, decide_tls
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, Sleep, decide_tls
 from aioloxone.transport.policy import PASSWORD_REJECTED, AuthFailureLedger, classify
 from aioloxone.transport.rules import (
     evaluate_predicate,
@@ -301,7 +301,7 @@ async def probe(  # noqa: PLR0913 - caller session, address, three connection op
         ssl: ``False`` for plain, ``None`` for "no choice" (§2.3), or a
             caller-built ``SSLContext`` (built outside the loop).
         expected_serial: Trusted direct device identity, required for TLS at
-            an IP. The probe must report this exact serial (§2.6) [P].
+            an IP. Comparison ignores colons and ASCII case (§2.6) [P].
         sleep: The retry back-off (a test seam, §3.3); the event loop's sleep
             when ``None``.
 
@@ -350,8 +350,9 @@ class MiniserverClient:
             (§2.6) instead of ``host``. Remote Connect requires TLS, so
             ``ssl=False`` is refused with ``url-choice`` before resolution [P].
         expected_serial: Trusted serial for a direct connection, required for
-            TLS at an IP (§2.6). Every probe must match exactly. A mismatch
-            or combining this with ``remote_serial`` raises ``url-choice`` [P].
+            TLS at an IP (§2.6). Every probe must match, ignoring colons
+            and ASCII case. A mismatch or combining this with ``remote_serial``
+            raises ``url-choice`` [P].
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
         rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
         auth_failures: The caller-owned history of the transient-401 window for
@@ -1295,7 +1296,6 @@ class MiniserverClient:
             serial=serial,
             resolved=self._remote_serial is not None,
         )
-        check_firmware_floor(probe)
         if plan.warn_expired_certificate:
             _LOGGER.warning("the Miniserver certificate has expired; connecting without TLS")
         dial = plan.target

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import ssl
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -207,13 +208,15 @@ async def serve() -> AsyncIterator[Callable[..., Any]]:
     """Serve a small local ``aiohttp`` app on loopback (a stand-in for a cloud service or a device)."""
     runners: list[web.AppRunner] = []
 
-    async def start(app: web.Application) -> DialTarget:
+    async def start(app: web.Application, *, ssl_context: ssl.SSLContext | None = None) -> DialTarget:
         runner = web.AppRunner(app)
         await runner.setup()
-        site = web.TCPSite(runner, host="127.0.0.1", port=0)
+        site = web.TCPSite(runner, host="127.0.0.1", port=0, ssl_context=ssl_context)
         await site.start()
         runners.append(runner)
         port = int(runner.addresses[0][1])
+        if ssl_context is not None:
+            return DialTarget(scheme="https", host="localhost", port=port)
         return DialTarget(scheme="http", host="127.0.0.1", port=port)
 
     try:

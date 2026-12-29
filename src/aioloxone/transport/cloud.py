@@ -215,6 +215,12 @@ def http_url(target: DialTarget, path: str) -> str:
     return f"{target.scheme}://{_bracketed(target.host)}:{target.port}/{path.lstrip('/')}"
 
 
+def _normalise_serial(serial: str) -> str:
+    """Ignore colons and ASCII case (§2.6) [P]. Probe spelling unverified (LC-SECFIX-L1-1)."""
+    compact = serial.replace(":", "")
+    return compact.lower() if compact.isascii() else compact
+
+
 def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMAIN) -> str:
     """Build ``{ip-with-dashes}.{serial}.dyndns.{cloud_domain}`` (transport §2.4) [D v16 p. 11].
 
@@ -226,11 +232,16 @@ def dyndns_hostname(ip: str, serial: str, cloud_domain: str = DEFAULT_CLOUD_DOMA
     ``2001-db8--1`` [P — the document's replace rule, mechanically].
 
     Raises:
-        LoxoneConnectionError: ``reason="dyndns-host-form"`` for a refused input.
+        LoxoneConnectionError: ``reason="dyndns-host-form"`` for a refused host,
+            or ``url-choice`` for an invalid serial label after normalisation (§2.6) [P].
     """
     if _HOST_FORM_FORBIDDEN.search(ip) or not is_ip_address(ip):
         message = "the certificate hostname is built from a bare IP address only"
         raise _configuration(message, reason=ErrorReason.DYNDNS_HOST_FORM)
+    serial = _normalise_serial(serial)
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", serial):
+        message = "the configured serial cannot form a TLS hostname"
+        raise _configuration(message, reason=ErrorReason.URL_CHOICE)
     dashed = ip.replace(".", "-").replace(":", "-")
     return f"{dashed}.{serial}.dyndns.{cloud_domain}"
 
@@ -269,9 +280,6 @@ def tls_dial_target(
     if not serial:
         message = "a TLS dial at an IP address needs the device serial"
         raise _configuration(message, reason=ErrorReason.TLS_TARGET_NO_SERIAL)
-    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", serial):
-        message = "the configured serial cannot form a TLS hostname"
-        raise _configuration(message, reason=ErrorReason.URL_CHOICE)
     domain = target.cloud_domain or DEFAULT_CLOUD_DOMAIN
     return DialTarget(
         scheme=target.scheme,

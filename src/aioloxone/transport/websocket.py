@@ -33,6 +33,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -250,7 +251,8 @@ class WebsocketChannel:
         Raises:
             LoxoneTimeoutError: the handshake did not finish in ``open_timeout``.
             LoxoneConnectionError: the handshake failed; ``code`` carries the
-                HTTP status of a refused upgrade.
+                HTTP status of a refused upgrade. A transport that differs
+                from the dial raises ``url-choice`` (§2.6) [P].
         """
         try:
             async with asyncio.timeout(open_timeout):
@@ -274,6 +276,11 @@ class WebsocketChannel:
         except aiohttp.ClientError as exc:
             message = "the websocket could not be opened"
             raise LoxoneConnectionError(message) from exc
+        # aiohttp can follow redirects during the upgrade. Check before key exchange (§2.6) [P].
+        if (ws.get_extra_info("ssl_object") is not None) != (urlsplit(url).scheme == "wss"):
+            await ws.close()
+            message = "the websocket transport conflicts with the TLS choice"
+            raise LoxoneConnectionError(message, reason=ErrorReason.URL_CHOICE)
         return cls(ws, clock=clock, keepalive_interval=keepalive_interval, read_timeout=read_timeout)
 
     @property

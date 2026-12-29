@@ -25,7 +25,7 @@ from typing import Any, Final
 
 from aioloxone.protocol.ll import Dialect, LLResponse, ReplyValue
 from aioloxone.transport.cloud import DialTarget, ParsedUrl, apply_redirect_target, tls_dial_target
-from aioloxone.transport.http import ApiKeyInfo, decide_tls
+from aioloxone.transport.http import ApiKeyInfo, check_firmware_floor, decide_tls
 
 __all__ = [
     "TEXT_TABLE_ID",
@@ -175,9 +175,12 @@ def plan_dial(  # noqa: PLR0913 - each input is one named fact of §2.3/§2.5/§
 
     Raises:
         LoxoneConnectionError: ``url-choice`` or ``tls-target-no-serial``.
+        LoxoneUnsupportedError: firmware below the floor after identity
+            verification and before dial selection (§3.6 row 11) [P].
     """
     if not resolved:
         probe.check_serial(serial)
+    check_firmware_floor(probe)
     adopted = apply_redirect_target(final_url)
     adopted = DialTarget(scheme=adopted.scheme, host=adopted.host, port=adopted.port, cloud_domain=probed.cloud_domain)
     redirected = (adopted.scheme, adopted.host, adopted.port) != (probed.scheme, probed.host, probed.port)

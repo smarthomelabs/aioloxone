@@ -174,6 +174,10 @@ every redirect of the API-key probe and public-key GET before following it.
 A GET that starts with HTTPS must stay on HTTPS, and `ssl=False` cannot
 redirect to HTTPS. A conflict raises `url-choice`. Automatic HTTP discovery
 can change scheme. Apply §2.6 before each secure hop, including the first one.
+If the session has a default `Authorization` header or default HTTP auth,
+refuse a change of origin (scheme, host or effective port) with `url-choice`
+before the next GET. Compare the target after any TLS hostname rebuild.
+Leave the session defaults intact. Same-origin redirects remain allowed.
 When the API-key probe is served through a Loxone cloud address, the served URL
 redirects to the device's own address, and the redirect can change
 scheme, host and port together. Rule: after following redirects, the
@@ -190,8 +194,12 @@ plain HTTP, follows the redirect, and switches to `wss` only when the
 probe reports TLS available [X, `modules/WebSocket.js`, `_resolveHost`].
 
 2.6 Remote resolution. When the address is a Loxone cloud address, the
-websocket must be dialled at a resolved target **before** connecting —
-the websocket follows no redirects [D R4 §2.3]. Resolution order, each
+websocket must be dialled at a resolved target **before** connecting
+[D R4 §2.3]. [P] aiohttp can follow redirects during the handshake.
+Before key exchange, require TLS on the open socket for `wss` and plain
+transport for `ws`. Close a mismatched socket and raise `url-choice`.
+This checks only the final transport. It cannot detect a `wss` to `wss`
+redirect or an intermediate change of scheme. Resolution order, each
 step a pure URL decision plus one HTTP GET through the injected session
 [P]:
 
@@ -268,14 +276,20 @@ builder. Only the configured `expected_serial` (direct) or `remote_serial`
 `tls-target-no-serial` before the secure request, even when a previous
 plain HTTP reply reported a serial. An unusable DNS label raises
 `url-choice` [P, SECFIX-L1 Q2]. This applies equally to automatic upgrades.
+[P] The CLI supplies no serial. TLS at an IP therefore raises
+`tls-target-no-serial` even with `--no-verify`.
 
 [P] The direct session and standalone probe take a keyword-only
 `expected_serial: str | None = None`. Supplying it together with
 `remote_serial` raises `url-choice` before resolution. If configured, it
-must match the direct probe's `snr` exactly on every pass, including
-hostname and plain connections. A mismatch raises `url-choice` before
-key retrieval without echoing either value. Matching an HTTP reply does
-not authenticate that transport. Cases in `vectors/transport.json` include
+must match the direct probe's `snr` on every pass, including hostname and
+plain connections. Remove colons and lowercase ASCII letters on both sides.
+Reject an empty identity. Apply the same rule to the configured serial
+before validating the single DNS label in §2.4. Keep `ApiKeyInfo.serial`
+verbatim. The spelling returned by `apiKey` is unverified (LC-SECFIX-L1-1).
+A mismatch raises `url-choice` before key retrieval without echoing either
+value. Matching an HTTP reply does not authenticate that transport.
+Cases in `vectors/transport.json` include
 `remote-*`, `tls-target-*` and `direct-*`. A `plain_probe` input checks
 the dial after automatic discovery using the supplied target's configured
 serial, if any.
@@ -589,9 +603,9 @@ and no lane invents a subclass to dodge it [P].
 | 8 | `901` | `LoxoneSlotsExhaustedError` | connection limit [D v16 p. 34] |
 | 9 | transport failure (refused, DNS, reset) / timeout | `LoxoneConnectionError` / `LoxoneTimeoutError` | wrapped at the boundary (contract §"Errors") |
 | 10 | HTML 404 page (unknown route, §6.5 of the protocol spec) | `LoxoneUnsupportedError` (carries `reason`) | the route does not exist on this firmware [O R4 §2.1]; a pre-socket refusal class, third name in the note above |
-| 11 | firmware below the floor (`auth.md` §4.9), read from the probe | `LoxoneUnsupportedError` (carries the firmware string) | reported before the socket opens [P] |
+| 11 | firmware below the floor (`auth.md` §4.9), read from the probe | `LoxoneUnsupportedError` (carries the firmware string) | report `firmware-below-floor` after the direct identity check and before planning the dial, including automatic TLS upgrades [P] |
 | 12 | `POST` | (never sent) | firmware answers `501` [O R4 §2.1]; this library never POSTs [P] |
-| 13 | configuration refusals — `url-scheme`, `url-host`, `url-choice` (§2.3), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
+| 13 | configuration refusals — `url-scheme`, `url-host` (§2.1), `url-choice` (§2.3, §2.5, §2.6, including a serial mismatch, invalid DNS label, conflicting direct and remote options or a websocket TLS mismatch), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
 
 Cases: `vectors/transport.json` (`http-*`, `remote-*`, `probe-*`,
 `tls-target-*`). The LL-close side of the map is §7.4; the same

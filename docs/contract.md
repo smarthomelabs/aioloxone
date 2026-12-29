@@ -218,7 +218,9 @@ firmware floor stays the caller's question (`meets_minimum_firmware` below), and
 Both `MiniserverClient` and `probe()` accept a keyword-only
 `expected_serial: str | None = None` for direct connections [P, §2.6].
 Supply it from trusted configuration. The client checks the reported
-`snr` for exact equality on every direct pass, including reconnects.
+`snr` on every direct pass, including reconnects. Comparison and TLS label
+construction ignore colons and ASCII case. The label must still be a single
+valid DNS label. `ApiKeyInfo.serial` keeps the spelling from the probe.
 `ApiKeyInfo.check_serial(expected_serial)` performs this check and accepts
 `None` when no identity was supplied. A mismatch raises `url-choice`
 without either value in the error, before any public-key request or login.
@@ -231,7 +233,22 @@ request. It uses only the configured direct or remote serial. Missing
 identity raises `tls-target-no-serial` instead of trusting an HTTP reply.
 An existing certificate hostname needs no serial. A plain probe can still
 report a serial for discovery. Its value alone cannot authenticate a device.
-See [migration guidance](transport.md#migrating-direct-tls-connections).
+The CLI has no serial option. For TLS it requires a hostname, even with
+`--no-verify`. See [migration guidance](transport.md#migrating-direct-tls-connections).
+
+[P, §2.5] With a default `Authorization` header or HTTP auth on the shared
+session, a probe or public-key redirect to another origin fails with
+`url-choice` before the next request. The session defaults are unchanged.
+
+[P, §2.6] After the websocket handshake, the client checks the socket
+against the planned TLS mode. A mismatch closes the socket and raises
+`url-choice` before key exchange. aiohttp can follow handshake redirects.
+This check cannot detect redirects that end in the original TLS mode.
+
+[P, §3.6] After the probe, a session checks direct identity first, then
+the firmware floor, then plans the dial. Unsupported firmware raises
+`LoxoneUnsupportedError` with `firmware-below-floor` before an automatic
+upgrade can require a serial. Standalone `probe()` still reports the version.
 
 A consumer may check the supported floor before it builds a session, so
 "firmware too old" is an answer in a configuration flow rather than a failed
@@ -436,6 +453,11 @@ compare equal to the values below.
 `LoxoneError.reason` can also contain a generated string such as
 `remote-status-<status>` or `truncated-table:<table>`, a caller-supplied
 string, or `None`.
+
+[P] `URL_CHOICE` covers conflicting TLS or connection options, a refused
+redirect, a websocket TLS mismatch, a direct serial mismatch or an invalid
+serial DNS label (transport §§2.3, 2.5, 2.6). The reason alone cannot
+distinguish a wrong device from a configuration conflict.
 
 Close-policy members also appear on `ConnectionChanged.reason` and
 `AuthRequired.reason`.

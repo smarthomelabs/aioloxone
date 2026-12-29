@@ -19,6 +19,7 @@ from aioloxone.errors import (
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
 )
+from aioloxone.transport.cloud import http_url
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
 from .conftest import InstantClock, RequestLog
@@ -55,6 +56,16 @@ async def test_probe_reads_the_pseudo_json_and_the_final_url(serve: Any, http: a
     assert "001122334455" not in repr(info)
 
 
+def test_serial_comparison_preserves_the_probe_spelling() -> None:
+    """[P] Compare both forms on any transport. Probe spelling unverified (LC-SECFIX-L1-1)."""
+    info = ApiKeyInfo(serial="AB:cd", version="17.0")
+    info.check_serial("abCD")
+    assert info.serial == "AB:cd"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        info.check_serial("AB:ce")
+    assert caught.value.reason == "url-choice"
+
+
 def test_bootstrap_tls_redirects_check_each_hop() -> None:
     """[P] A later HTTPS hop cannot undo an intervening downgrade (§2.3)."""
     base = "https://device.invalid/jdev/cfg/apiKey"
@@ -86,6 +97,34 @@ def test_unusable_bootstrap_redirect_is_refused(location: str) -> None:
     with pytest.raises(LoxoneConnectionError) as caught:
         _redirect_url("https://device.invalid/", location, tls=True)
     assert caught.value.reason == "url-host"
+
+
+@pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])
+async def test_default_authorization_stops_at_an_origin_change(
+    serve: Any, http: aiohttp.ClientSession, request_log: RequestLog, path: str
+) -> None:
+    """[P] A new port is a new origin even after a same-origin redirect (§2.5)."""
+    other = web.Application()
+    other.router.add_get("/last", _answer("unexpected"))
+    destination = await serve(other)
+
+    async def first(_: web.Request) -> web.Response:
+        raise web.HTTPFound(location="/second")
+
+    async def second(request: web.Request) -> web.Response:
+        assert "Authorization" in request.headers
+        raise web.HTTPFound(location=http_url(destination, "last"))
+
+    app = web.Application()
+    app.router.add_get(f"/{path}", first)
+    app.router.add_get("/second", second)
+    api = await _api(serve, http, app)
+    http.headers["authorization"] = "synthetic"
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text(path)
+    assert caught.value.reason == "url-choice"
+    assert request_log.paths == [f"/{path}", "/second"]
+    assert http.headers["Authorization"] == "synthetic"
 
 
 @pytest.mark.parametrize("path", ["jdev/cfg/apiKey", "jdev/sys/getPublicKey"])

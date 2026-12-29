@@ -286,3 +286,54 @@ No Python 3.13 or CI result was obtained. No live certificate handshake
 or websocket redirect was tested. The dial check governs the URL passed
 to `ws_connect`. The installed aiohttp API exposes no per-call
 `allow_redirects` switch for the websocket handshake.
+
+## Round 2
+
+Base `119acec`. Changes left uncommitted for the orchestrator.
+
+STEP 1 READY: Direct serial checks and the certificate label ignore colons and ASCII case, preserving the raw probe and strict DNS check. Needs a live check for spelling only (LC-SECFIX-L1-1).
+
+STEP 2 READY: The websocket must match the dial before key exchange. Both redirect directions failed before the fix and passed afterward. Same-mode redirects remain undetected.
+
+STEP 3 READY: A session with default HTTP authorization refuses a cross-origin bootstrap redirect before the next GET. Same-origin redirects retain the header.
+
+STEP 4 READY: After the direct identity check, unsupported firmware takes precedence over a missing serial for an automatic TLS upgrade.
+
+STEP 5 READY: Spec §3.6 row 13 and the contract list the uses of `url-choice`, including §§2.5 and 2.6. No new public reason.
+
+STEP 6 READY: The breaking CLI notice covers `--tls --host <ip>`, automatic upgrades and `--no-verify`. Both verification modes report `tls-target-no-serial`. No new flag.
+
+### PR evidence [P]
+
+Transport §§2.5–2.7 and 3.6, vectors `tls-target-006` through `009`.
+Each regression failed first. Replacing the changed source, spec text
+and changelog with `119acec` reproduced the failures. Restoring the fixes
+passed the same selection.
+
+- Non-vacuous: reverting serial normalisation fails `test_serial_comparison_preserves_the_probe_spelling` and `test_direct_probe_plan[tls-target-006]`.
+- Non-vacuous: reverting the socket check fails `test_websocket_downgrade_stops_before_key_exchange` and `test_plain_websocket_refuses_a_tls_redirect` in the new `tests/transport/test_tls_redirect.py`.
+- Non-vacuous: reverting the origin check fails `test_default_authorization_stops_at_an_origin_change` for both GETs.
+- Non-vacuous: reverting firmware precedence fails `test_identity_then_firmware_before_a_tls_upgrade`.
+- Non-vacuous: reverting row 13 fails `test_url_choice_sections`.
+- Non-vacuous: reverting the CLI notice fails `test_cli_breaking_notice`.
+
+Python 3.14.10, offline. The expanded run adds HTTP and websocket tests
+to the direct selection. A temporary connector paired real aiohttp clients
+and servers via local socket pairs without a TCP bind. The TLS tests used
+a fresh trusted test certificate and the shipped fake. The orchestrator
+owns the normal loopback run, full suite, coverage, prek and CI. The
+clean-room restriction excludes the reference comparison.
+
+```text
+uv run --frozen --no-sync ruff check
+All checks passed!
+uv run --frozen --no-sync ruff format --check
+206 files already formatted
+uv run --frozen --no-sync mypy
+Success: no issues found in 205 source files
+uv run --frozen --no-sync pytest -p no:cacheprovider --no-cov -q [selections]
+119acec: 15 failed, 83 passed in 0.57s
+restored: 98 passed in 0.80s
+direct: 367 passed in 1.66s
+expanded: 405 passed in 4.32s
+```
