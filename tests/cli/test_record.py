@@ -15,6 +15,9 @@ import base64
 import io
 import json
 import re
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -166,6 +169,64 @@ async def test_a_recording_never_overwrites_an_entry(house_fake: FakeMiniserver,
 
 
 # --------------------------------------------------------------------------- units
+
+
+def _empty_recording() -> record.Recording:
+    return record.Recording(meta={}, structure={}, frames=[], report={}, dropped={})
+
+
+def test_write_entry_uses_owner_only_files(tmp_path: Path) -> None:
+    """[P] The destination and every payload are private to their owner."""
+    out = tmp_path / "entry"
+    record.write_entry(_empty_recording(), out)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o700
+    for name in ("meta.json", "structure.json", "frames.jsonl"):
+        assert stat.S_IMODE((out / name).stat().st_mode) == 0o600
+    assert not (out / ".recording").exists()
+
+
+def test_write_entry_reserves_the_destination_exclusively(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] Two writers cannot both turn the same empty directory into an entry."""
+    out = tmp_path / "entry"
+    barrier = threading.Barrier(2)
+    original_mkdir = Path.mkdir
+
+    def synchronized_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        result = original_mkdir(self, *args, **kwargs)
+        if self == out:
+            barrier.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(Path, "mkdir", synchronized_mkdir)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(record.write_entry, _empty_recording(), out) for _ in range(2)]
+        outcomes: list[str] = []
+        for future in futures:
+            try:
+                future.result()
+            except FileExistsError:
+                outcomes.append("refused")
+            else:
+                outcomes.append("written")
+    assert sorted(outcomes) == ["refused", "written"]
+
+
+def test_a_failed_write_does_not_leave_a_complete_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[P] ``meta.json`` is written last, so a failed payload write is incomplete."""
+    out = tmp_path / "entry"
+    recording = record.Recording(meta={}, structure={}, frames=[{"payload": 1}], report={}, dropped={})
+    original_dump = record._dump  # noqa: SLF001 - the writer's serialization seam
+
+    def fail_on_frames(payload: object, *, indent: int | None = None) -> str:
+        if isinstance(payload, dict) and payload.get("payload") == 1:
+            message = "synthetic write failure"
+            raise OSError(message)
+        return original_dump(payload, indent=indent)
+
+    monkeypatch.setattr(record, "_dump", fail_on_frames)
+    with pytest.raises(OSError, match="synthetic write failure"):
+        record.write_entry(recording, out)
+    assert not (out / "meta.json").exists()
 
 
 def entry_frames() -> list[record.TappedFrame]:

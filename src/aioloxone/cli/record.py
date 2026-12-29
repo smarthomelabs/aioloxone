@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -84,6 +85,11 @@ _GENERATIONS: Final[Mapping[MiniserverType, str]] = {
 _CAMEL_KEY: Final = re.compile(r"[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+")
 #: The one section whose raw name is not its rule-set name spelled in snake_case.
 _SECTION_ALIASES: Final[Mapping[str, str]] = {"cats": "categories"}
+
+#: The reservation and permission modes of one recording entry [P].
+_RESERVATION_NAME: Final[str] = ".recording"
+_DIRECTORY_MODE: Final[int] = 0o700
+_FILE_MODE: Final[int] = 0o600
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,20 +391,63 @@ def write_entry(recording: Recording, out: Path) -> list[Path]:
         FileExistsError: ``out`` exists and is not empty (a recording never
             overwrites evidence).
     """
-    if out.exists() and any(out.iterdir()):
-        message = f"{out} exists and is not empty; a recording never overwrites an entry"
-        raise FileExistsError(message)
-    out.mkdir(parents=True, exist_ok=True)
+    reservation = _reserve_destination(out)
     meta = out / "meta.json"
     structure = out / "structure.json"
     frames = out / "frames.jsonl"
-    meta.write_text(_dump(redact_for_disk(recording.meta), indent=2), encoding="utf-8")
-    structure.write_text(_dump(redact_for_disk(recording.structure), indent=1), encoding="utf-8")
-    frames.write_text(
-        "".join(_dump(redact_for_disk(line)) for line in recording.frames),
-        encoding="utf-8",
-    )
+    try:
+        # The metadata is the completion marker: a failed payload write leaves
+        # the reservation and no complete entry behind [P].
+        _write_exclusive(structure, _dump(redact_for_disk(recording.structure), indent=1))
+        _write_exclusive(
+            frames,
+            "".join(_dump(redact_for_disk(line)) for line in recording.frames),
+        )
+        _write_exclusive(meta, _dump(redact_for_disk(recording.meta), indent=2))
+    except BaseException:
+        meta.unlink(missing_ok=True)
+        raise
+    else:
+        reservation.unlink(missing_ok=True)
     return [meta, structure, frames]
+
+
+def _reserve_destination(out: Path) -> Path:
+    """Reserve one empty destination, returning its exclusive lock file [P]."""
+    if out.exists() and any(out.iterdir()):
+        raise _existing_entry(out)
+    out.mkdir(mode=_DIRECTORY_MODE, parents=True, exist_ok=True)
+    out.chmod(_DIRECTORY_MODE)
+    reservation = out / _RESERVATION_NAME
+    try:
+        with reservation.open("x"):
+            pass
+    except FileExistsError as error:
+        raise _existing_entry(out) from error
+    # A writer that passed the first check before another finished must not
+    # enter a directory which now contains a complete entry [P].
+    if any(path.name != _RESERVATION_NAME for path in out.iterdir()):
+        reservation.unlink(missing_ok=True)
+        raise _existing_entry(out)
+    return reservation
+
+
+def _existing_entry(out: Path) -> FileExistsError:
+    """Build the refusal shared by the pre-check and the atomic reservation."""
+    return FileExistsError(f"{out} exists and is not empty; a recording never overwrites an entry")
+
+
+def _write_exclusive(path: Path, text: str) -> None:
+    """Write one new payload without replacing an existing file [P]."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _FILE_MODE)
+    try:
+        os.fchmod(descriptor, _FILE_MODE)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            descriptor = -1  # the context manager now owns the descriptor
+            stream.write(text)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def _dump(payload: object, *, indent: int | None = None) -> str:
