@@ -255,6 +255,7 @@ class WebsocketChannel:
                 HTTP status of a refused upgrade. A transport that differs
                 from the dial raises ``url-choice`` (§2.6) [P].
         """
+        failure: LoxoneConnectionError | None = None
         try:
             async with asyncio.timeout(open_timeout):
                 ws = await session.ws_connect(
@@ -268,15 +269,18 @@ class WebsocketChannel:
                     ssl=ssl,
                     timeout=aiohttp.ClientWSTimeout(ws_receive=None, ws_close=tuning.WS_CLOSE_TIMEOUT),
                 )
-        except TimeoutError as exc:
+        except TimeoutError:
             message = "the websocket handshake timed out"
-            raise LoxoneTimeoutError(message) from exc
+            failure = LoxoneTimeoutError(message)
         except aiohttp.WSServerHandshakeError as exc:
             message = "the Miniserver refused the websocket"
-            raise LoxoneConnectionError(message, code=exc.status) from exc
-        except aiohttp.ClientError as exc:
+            failure = LoxoneConnectionError(message, code=exc.status)
+        except aiohttp.ClientError:
             message = "the websocket could not be opened"
-            raise LoxoneConnectionError(message) from exc
+            failure = LoxoneConnectionError(message)
+        if failure is not None:
+            # Raise after the handler: the aiohttp cause names the host (§9).
+            raise failure
         # aiohttp can follow redirects during the upgrade. Check before key exchange (§2.6) [P].
         if (ws.get_extra_info("ssl_object") is not None) != (urlsplit(url).scheme == "wss"):
             # Start the close frame, then cancel at the first suspension. aiohttp

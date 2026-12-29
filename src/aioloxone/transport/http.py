@@ -375,21 +375,25 @@ class HttpApi:
         for attempt in range(self._tries):
             if attempt:
                 await self._sleep(self._base_delay * 2 ** (attempt - 1))
+            failure: LoxoneError | None = None
             try:
                 status, text, final_url = await self._get_once(path)
             except TimeoutError:
                 last = LoxoneTimeoutError("the Miniserver did not answer in time")
                 _LOGGER.debug("bootstrap GET try %d of %d timed out", attempt + 1, self._tries)
                 continue
-            except aiohttp.ClientSSLError as exc:
+            except aiohttp.ClientSSLError:
                 # A certificate or handshake failure is no refused/DNS/timeout failure:
                 # the §3.3 budget does not retry it, and the next try would fail alike.
                 message = "the TLS handshake with the Miniserver failed"
-                raise LoxoneConnectionError(message) from exc
+                failure = LoxoneConnectionError(message)
             except aiohttp.ClientError as exc:
                 last = LoxoneConnectionError("the Miniserver is unreachable")
                 _LOGGER.debug("bootstrap GET try %d of %d failed: %s", attempt + 1, self._tries, type(exc).__name__)
                 continue
+            if failure is not None:
+                # Raise after the handler: the aiohttp cause names the host (§9).
+                raise failure
             if status != _CODE_OK:
                 raise http_error(status, html_404=recognise_html_error(text) is not None and status == 404)  # noqa: PLR2004 - row 10's status
             return text, final_url

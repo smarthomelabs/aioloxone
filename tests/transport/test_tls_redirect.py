@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ssl
+import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,17 @@ def _contexts(tmp_path: Path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
     client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     client.load_verify_locations(cadata=pem.decode("ascii"))
     return server, client
+
+
+async def test_a_websocket_traceback_does_not_name_the_host(
+    serve: Any, http: aiohttp.ClientSession, tmp_path: Path
+) -> None:
+    """[P] The chained aiohttp error cannot leak the websocket host into a traceback."""
+    _server, context = _contexts(tmp_path)
+    plain = await serve(web.Application())
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await WebsocketChannel.open(http, ws_url("https", plain.host, plain.port), ssl=context, clock=ManualClock())
+    assert plain.host not in "".join(traceback.format_exception(caught.value))
 
 
 async def test_websocket_downgrade_stops_before_key_exchange(

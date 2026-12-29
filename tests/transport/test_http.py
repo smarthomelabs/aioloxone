@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from collections.abc import Callable
 from ipaddress import IPv4Address
 from typing import Any
@@ -20,7 +21,7 @@ from aioloxone.errors import (
     LoxoneUnsupportedError,
 )
 from aioloxone.transport import tuning
-from aioloxone.transport.cloud import http_url
+from aioloxone.transport.cloud import DialTarget, http_url
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, _redirect_url, check_firmware_floor, parse_probe
 
 from .conftest import InstantClock, RequestLog
@@ -272,6 +273,20 @@ async def test_the_public_key_is_returned_verbatim(serve: Any, http: aiohttp.Cli
     app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "KEY")))
     api = await _api(serve, http, app)
     assert await api.get_public_key() == "KEY"
+
+
+async def test_a_tls_traceback_does_not_name_the_host(serve: Any, http: aiohttp.ClientSession) -> None:
+    """[P] The chained aiohttp error cannot leak the dial host into a traceback."""
+    plain = await serve(web.Application())
+    api = HttpApi(
+        http,
+        DialTarget(scheme="https", host=plain.host, port=plain.port),
+        ssl=True,
+        sleep=InstantClock().sleep,
+    )
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.get_text("jdev/cfg/apiKey")
+    assert plain.host not in "".join(traceback.format_exception(caught.value))
 
 
 async def test_a_bootstrap_metadata_body_over_the_limit_is_refused(
