@@ -721,7 +721,8 @@ class FakeClient:
         self._text_icons[uuid] = icon_uuid
         if not self._stream_armed:
             return
-        applied = self._apply_state(uuid, text)
+        # A test may hand over a number: the text table still carries its text, not a float.
+        applied = self._apply_state(uuid, text if isinstance(text, str) else json.dumps(text))
         self._post_event(TextStateEvent(uuid=uuid, icon_uuid=icon_uuid, text=cast("str", applied.value)))
 
     def feed(self, uuid: str, value: float | str) -> None:
