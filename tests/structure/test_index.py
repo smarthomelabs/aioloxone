@@ -388,22 +388,44 @@ def test_any_non_empty_name_in_a_learn_result_is_personal(house: Structure) -> N
     assert house.index.redact_value(uuid, [element]) == [{"id": "00 00 E8", "name": REDACTION}]
 
 
-def test_a_learn_result_member_the_document_does_not_name_is_marked(house: Structure) -> None:
-    """SR-7.1 names four members; any other one is hidden, whatever its spelling or its type."""
+def test_a_learn_result_member_the_document_does_not_name_is_dropped(house: Structure) -> None:
+    """SR-7.1 names four members; any other one goes with its key, whose spelling is the device's own text."""
     uuid = _nfc_state(house, "nfcLearnResult")
-    element = {
-        "id": "00 00 E8",
-        "name": 0,
-        "userUuid": _DEVICE_UUID,
-        "deviceUuid": 0,
-        "extra": "A1 B2 C3",
-        "ID": "A1 B2 C3",
-        "nested": {"id": "A1 B2 C3"},
-        "count": 7,
-    }
-    marked = dict.fromkeys(("extra", "ID", "nested", "count"), REDACTION)
-    for payload in ([element], json.dumps([element])):
-        assert house.index.redact_value(uuid, payload) == [element | marked]
+    element = {"id": "00 00 E8", "name": 0, "userUuid": _DEVICE_UUID, "deviceUuid": 0}
+    extra = {"A1 B2 C3": 1, "ID": "A1 B2 C3", "nested": {"id": "A1 B2 C3"}, "count": 7}
+    for payload in ([element | extra], json.dumps([element | extra])):
+        assert house.index.redact_value(uuid, payload) == [element]
+
+
+@pytest.mark.parametrize("member", ["userUuid", "deviceUuid"])
+@pytest.mark.parametrize(
+    ("value", "shows"),
+    [
+        (_DEVICE_UUID, True),
+        (_DEVICE_UUID.upper(), True),
+        (0, True),  # the documented "none"
+        ({"id": "A1 B2 C3"}, False),
+        ([_DEVICE_UUID], False),
+        ("A1 B2 C3", False),
+        (_DEVICE_UUID[:-1], False),
+        (f"{_DEVICE_UUID}/A1 B2 C3", False),
+        (f" {_DEVICE_UUID}", False),
+        (f"{_DEVICE_UUID}\n", False),
+        ("0", False),
+        (12345, False),
+        (0.0, False),
+        (False, False),
+        (None, False),
+    ],
+)
+def test_a_learn_result_uuid_member_shows_a_complete_uuid_or_zero_only(
+    house: Structure, member: str, value: object, *, shows: bool
+) -> None:
+    """SR-7.1: the slot is device text like any other; only its two documented spellings may show."""
+    uuid = _nfc_state(house, "nfcLearnResult")
+    expected = [{member: value if shows else REDACTION}]
+    for payload in ([{member: value}], json.dumps([{member: value}])):
+        assert house.index.redact_value(uuid, payload) == expected
 
 
 @pytest.mark.parametrize(

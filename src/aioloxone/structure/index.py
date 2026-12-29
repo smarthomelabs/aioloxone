@@ -62,9 +62,9 @@ CREDENTIAL_STATE_RULES: Mapping[str, frozenset[str]] = MappingProxyType(
 #: redaction is element-wise instead of a whole-value marker (SR-7.1).
 _LEARN_RESULT_STATE = "nfclearnresult"
 
-#: SR-7.1 [D Structure File v17 p. 91]: the learn-result members that stay as
-#: they are, because uuids may show (SR-7.2).
-_LEARN_RESULT_UUIDS = frozenset({"userUuid", "deviceUuid"})
+#: SR-7.1 [D Structure File v17 p. 91]: the four documented learn-result
+#: members. Any other key is device text and leaves the redacted element.
+_LEARN_RESULT_MEMBERS = frozenset({"name", "id", "userUuid", "deviceUuid"})
 
 #: SR-7.2 [D Structure File v17 p. 91]: the documented learn-result error
 #: sentinels stay in the redacted array so a failed-learn diagnostic keeps its
@@ -308,10 +308,11 @@ def _is_credential_state(control: Control, state_name: str) -> bool:
 def _redact_learn_result(value: object) -> object:
     """Redact the NFC learn result element-wise, or whole when it is not one.
 
-    Each element keeps its ``userUuid``/``deviceUuid`` (uuids may show) and its
-    documented error sentinels, loses its ``id`` (the tag id, "Tag Id, always
-    given" [D Structure File v17 p. 91]) and its user-chosen ``name`` (personal
-    data under SR-7.5; a ``0`` carrying none stays). Any other member is marked.
+    Each element keeps a complete uuid or ``0`` under ``userUuid``/``deviceUuid``
+    (uuids may show) and its documented error sentinels, loses its ``id`` (the
+    tag id, "Tag Id, always given" [D Structure File v17 p. 91]) and its
+    user-chosen ``name`` (personal data under SR-7.5; a ``0`` carrying none
+    stays). Any other member is dropped.
     """
     payload = value
     if isinstance(payload, str):
@@ -327,10 +328,14 @@ def _redact_learn_result(value: object) -> object:
 def _redact_element(element: Mapping[str, Any]) -> dict[str, Any]:
     """Return a copy of one learn-result element that shows only what SR-7.1 lets show.
 
-    An allow-list: a member the document does not name keeps its key and gets
-    the marker, so a member a later firmware adds is hidden, not published.
+    An allow-list: a member the document does not name is dropped, key and all,
+    so neither a member a later firmware adds nor its spelling is published.
     """
-    return {key: value if _may_show(key, value) else REDACTION for key, value in element.items()}
+    return {
+        key: value if _may_show(key, value) else REDACTION
+        for key, value in element.items()
+        if key in _LEARN_RESULT_MEMBERS
+    }
 
 
 def _may_show(member: str, value: object) -> bool:
@@ -339,7 +344,9 @@ def _may_show(member: str, value: object) -> bool:
         return _is_sentinel(value)
     if member == "name":
         return not value  # any non-empty name is user-chosen text (0, "" and null carry none)
-    return member in _LEARN_RESULT_UUIDS
+    if isinstance(value, str):
+        return leading_loxone_id(value) == value.lower()  # the whole text is one recognised id (SR-4.3)
+    return type(value) is int and value == 0  # the documented "none"; False and 0.0 are not it
 
 
 #: The printed length of one hexadecimal byte group in a learn-result sentinel.
