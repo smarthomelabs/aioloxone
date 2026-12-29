@@ -388,6 +388,24 @@ def test_any_non_empty_name_in_a_learn_result_is_personal(house: Structure) -> N
     assert house.index.redact_value(uuid, [element]) == [{"id": "00 00 E8", "name": REDACTION}]
 
 
+def test_a_learn_result_member_the_document_does_not_name_is_marked(house: Structure) -> None:
+    """SR-7.1 names four members; any other one is hidden, whatever its spelling or its type."""
+    uuid = _nfc_state(house, "nfcLearnResult")
+    element = {
+        "id": "00 00 E8",
+        "name": 0,
+        "userUuid": _DEVICE_UUID,
+        "deviceUuid": 0,
+        "extra": "A1 B2 C3",
+        "ID": "A1 B2 C3",
+        "nested": {"id": "A1 B2 C3"},
+        "count": 7,
+    }
+    marked = dict.fromkeys(("extra", "ID", "nested", "count"), REDACTION)
+    for payload in ([element], json.dumps([element])):
+        assert house.index.redact_value(uuid, payload) == [element | marked]
+
+
 @pytest.mark.parametrize(
     ("tag_id", "expected"),
     [

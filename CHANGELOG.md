@@ -28,6 +28,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   text in its error message, and the DEBUG line of a failed read says `other`
   instead of the file name for a path it does not know. The line about an
   unsolicited reply follows the same rule as a sent command.
+- In a redacted `nfcLearnResult`, a member the Loxone document does not name is
+  now `[redacted]` instead of being passed on. `userUuid`, `deviceUuid` and the
+  documented error values still show.
 
 ## 0.3.0 - 2026-12-28
 

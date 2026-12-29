@@ -62,6 +62,10 @@ CREDENTIAL_STATE_RULES: Mapping[str, frozenset[str]] = MappingProxyType(
 #: redaction is element-wise instead of a whole-value marker (SR-7.1).
 _LEARN_RESULT_STATE = "nfclearnresult"
 
+#: SR-7.1 [D Structure File v17 p. 91]: the learn-result members that stay as
+#: they are, because uuids may show (SR-7.2).
+_LEARN_RESULT_UUIDS = frozenset({"userUuid", "deviceUuid"})
+
 #: SR-7.2 [D Structure File v17 p. 91]: the documented learn-result error
 #: sentinels stay in the redacted array so a failed-learn diagnostic keeps its
 #: meaning — the all-zeros id and the ``E8``/``EE``/``EF`` terminal bytes.
@@ -307,7 +311,7 @@ def _redact_learn_result(value: object) -> object:
     Each element keeps its ``userUuid``/``deviceUuid`` (uuids may show) and its
     documented error sentinels, loses its ``id`` (the tag id, "Tag Id, always
     given" [D Structure File v17 p. 91]) and its user-chosen ``name`` (personal
-    data under SR-7.5; a ``0`` carrying none stays).
+    data under SR-7.5; a ``0`` carrying none stays). Any other member is marked.
     """
     payload = value
     if isinstance(payload, str):
@@ -321,14 +325,21 @@ def _redact_learn_result(value: object) -> object:
 
 
 def _redact_element(element: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy of one learn-result element with its credential members marked."""
-    redacted = dict(element)
-    if "id" in redacted and not _is_sentinel(redacted["id"]):
-        redacted["id"] = REDACTION
-    name = redacted.get("name")
-    if name:  # any non-empty name is user-chosen text (0, "" and null carry none)
-        redacted["name"] = REDACTION
-    return redacted
+    """Return a copy of one learn-result element that shows only what SR-7.1 lets show.
+
+    An allow-list: a member the document does not name keeps its key and gets
+    the marker, so a member a later firmware adds is hidden, not published.
+    """
+    return {key: value if _may_show(key, value) else REDACTION for key, value in element.items()}
+
+
+def _may_show(member: str, value: object) -> bool:
+    """Return whether one learn-result member is publishable as it is (SR-7.1)."""
+    if member == "id":
+        return _is_sentinel(value)
+    if member == "name":
+        return not value  # any non-empty name is user-chosen text (0, "" and null carry none)
+    return member in _LEARN_RESULT_UUIDS
 
 
 #: The printed length of one hexadecimal byte group in a learn-result sentinel.
